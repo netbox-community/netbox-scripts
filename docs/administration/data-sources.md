@@ -112,6 +112,12 @@ A pipeline deploying a Data Source Project:
 4. Polls that revision for its verdict and activates it, as described for
    [uploads](uploading.md#over-rest).
 
+Give each poll a timeout, and stop the deployment when one expires.
+Synchronization, reconciliation and validation run as background Jobs, which
+need a running RQ worker. A timeout cancels none of them. Before you retry,
+check the relevant Job and its log on the **Jobs** page, the queues and workers
+under *Admin > System > Background Tasks* and, where one exists, the revision.
+
 ## When a selected script file disappears
 
 Deleting a selected Script File from the source makes the next revision invalid.

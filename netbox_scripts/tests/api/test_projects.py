@@ -1,3 +1,4 @@
+import logging
 import tempfile
 import uuid
 from datetime import timedelta
@@ -690,6 +691,8 @@ class ScriptProjectAPIViewTestCase(PluginAPIViewTestCases.APIViewTestCase):
                 self.assertEqual(response.data['detail'], 'The revision cannot be activated.')
                 self.assertNotIn('private', str(response.data))
                 self.assertIn('private', logs.output[0])
+                self.assertEqual(logs.records[0].levelno, logging.WARNING)
+                self.assertIsNone(logs.records[0].exc_info)
         project.refresh_from_db()
         self.assertIsNone(project.active_revision_id)
 

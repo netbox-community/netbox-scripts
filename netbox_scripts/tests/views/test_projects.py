@@ -21,7 +21,7 @@ from netbox_scripts.models import (
     ScriptProjectRevision,
 )
 from netbox_scripts.storage import config, service
-from netbox_scripts.storage.locks import advisory_key, project_write_lock
+from netbox_scripts.storage.locks import advisory_key, project_lock, project_write_lock
 from netbox_scripts.tests.plugin_testing import ObjectPermissionTestMixin, PluginTestCases
 from netbox_scripts.ui import ScriptProjectPanel, ScriptProjectStatePanel
 from netbox_scripts.views import ScriptProjectRepairView
@@ -987,6 +987,28 @@ class ScriptProjectActivateViewTestCase(ObjectPermissionTestMixin, TestCase):
             f'Revision {self.revision.short_digest} (ID {self.revision.pk}), which selects 0 Script Files, is retired',
             body,
         )
+
+    def test_a_revision_activated_while_the_request_waits_for_the_lock_is_refused(self):
+        self.grant('view', 'activate')
+        self.publish()
+        previous = service.stage_revision(self.project, {'deploy.py': b'VALUE = 2\n'}).revision
+        ScriptProjectRevision.objects.filter(pk=previous.pk).update(status=RevisionStatusChoices.VALID)
+        activation.activate_revision(previous)
+
+        def overtaken(storage_key, *, using):
+            activation.activate_revision(self.revision)
+            NetBoxScript.objects.filter(project=self.project).update(display_name='Drifted')
+            return project_lock(storage_key, using=using)
+
+        with mock.patch('netbox_scripts.views.projects.project_lock', overtaken):
+            response = self.client.post(self.url(), {'revision_id': self.revision.pk}, follow=True)
+
+        self.assertEqual(
+            str(list(response.context['messages'])[0]), 'The confirmed revision can no longer be activated.'
+        )
+        self.project.refresh_from_db()
+        self.assertEqual(self.project.active_revision_id, self.revision.pk)
+        self.assertEqual(NetBoxScript.objects.get(project=self.project).display_name, 'Drifted')
 
     def test_posting_without_a_revision_does_not_choose_one(self):
         self.grant('view', 'activate')

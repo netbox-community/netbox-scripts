@@ -5,7 +5,7 @@
 {% comment %}
 Result page for one run of a Script.
 
-The log and the output come from the Job's recorded data, so a run still in flight renders the
+Both logs and the output come from the Job's record, so a run still in flight renders the
 status and nothing else. The body is a partial the view also serves on its own, which is what
 the page polls while the run has not finished.
 
@@ -49,35 +49,6 @@ Context: see NetBoxScriptResultView.
   </div>
 {% endblock subtitle %}
 {% block content %}
-  <div class="d-flex align-items-center mb-3 d-print-none">
-    <div>{% trans "Log threshold" %}</div>
-    <div class="px-2">
-      <div class="dropdown">
-        <button class="btn btn-outline-secondary dropdown-toggle"
-                type="button"
-                data-bs-toggle="dropdown"
-                aria-expanded="false">{{ log_levels|get_key:log_threshold }}</button>
-        <div class="dropdown-menu">
-          {% for level, label in log_levels.items %}
-            <a class="dropdown-item d-flex justify-content-between"
-               href="?log_threshold={{ level }}">
-              {{ label }}
-              {% if level == log_threshold %}<span class="badge bg-green ms-auto"></span>{% endif %}
-            </a>
-          {% endfor %}
-        </div>
-      </div>
-    </div>
-    <div class="ms-auto">
-      <button type="button"
-              data-bs-toggle="modal"
-              data-bs-target="#NetBoxScriptLogTable_config"
-              title="{% trans "Configure Table" %}"
-              class="btn btn-outline-secondary">
-        <i class="mdi mdi-cog" aria-hidden="true"></i> {% trans "Configure Table" %}
-      </button>
-    </div>
-  </div>
   {% include "netbox_scripts/inc/netboxscript_result_body.html" %}
 {% endblock content %}
 {% block modals %}

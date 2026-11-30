@@ -405,6 +405,7 @@ class ScriptProject(PrimaryModel):
                 created.append(item.pk)
             for path, item in existing.items():
                 if item.pk in changed:
+                    item.snapshot()
                     item.enabled = path in selected
                     item.save(using=using, update_fields=('enabled', 'last_updated'))
             validate_script_file_permissions(user, created=created, changed=changed, using=using)

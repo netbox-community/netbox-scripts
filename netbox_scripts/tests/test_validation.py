@@ -57,7 +57,11 @@ def script_source(class_name):
 SCRIPT_FILES = {'deploy.py': script_source('Deploy')}
 STORAGE_REASON = 'The revision source could not be accessed. Check source storage and the runtime cache.'
 IO_REASON = 'An I/O error occurred on the server. Check the server logs for details.'
+VERIFICATION_REASON = (
+    'The stored Script File snapshot or manifest failed verification. Check the server logs for details.'
+)
 STORE_WARNING = 'WARNING:netbox.plugins.netbox_scripts.storage:'
+VALIDATION_WARNING = 'WARNING:netbox.plugins.netbox_scripts.validation:'
 
 
 class ValidationTestMixin:
@@ -228,12 +232,64 @@ class SnapshotTestCase(ValidationTestMixin, TestCase):
             script_file_snapshot=[{'script_file': 1, 'source_path': 'deploy.py', 'extra': 'field'}]
         )
         revision.refresh_from_db()
-        with self.assertRaises(RevisionCorruptError):
+        with (
+            self.assertLogs('netbox.plugins.netbox_scripts.validation', 'WARNING') as logged,
+            self.assertRaises(RevisionCorruptError),
+        ):
             validate_revision(revision, job=self.job)
         revision.refresh_from_db()
         self.assertEqual(revision.status, RevisionStatusChoices.MATERIALIZED)
         self.assertIsNone(revision.validation_job)
         self.assertIsNone(revision.validation_started)
+        self.assertEqual(revision.last_validation_failure, VERIFICATION_REASON)
+        warning = (
+            f'{VALIDATION_WARNING}Revision {revision.pk} of Script Project {self.project.pk} cannot be validated: '
+            "The stored script file snapshot cannot be trusted. ('unexpected_fields:0:extra',)"
+        )
+        self.assertEqual(logged.output, [warning])
+
+    def test_a_tampered_manifest_fails_closed_and_releases_the_claim(self):
+        self.declare('deploy.py')
+        revision = self.stage(SCRIPT_FILES)
+        ScriptProjectRevision.objects.filter(pk=revision.pk).update(manifest=[None])
+        revision.refresh_from_db()
+        with (
+            self.assertLogs('netbox.plugins.netbox_scripts.validation', 'WARNING') as logged,
+            self.assertRaises(RevisionCorruptError),
+        ):
+            validate_revision(revision, job=self.job)
+        revision.refresh_from_db()
+        self.assertEqual(revision.status, RevisionStatusChoices.MATERIALIZED)
+        self.assertIsNone(revision.validation_job)
+        self.assertIsNone(revision.validation_started)
+        self.assertEqual(revision.last_validation_failure, VERIFICATION_REASON)
+        warning = (
+            f'{VALIDATION_WARNING}Revision {revision.pk} of Script Project {self.project.pk} cannot be validated: '
+            "The stored manifest cannot be trusted. ('malformed_entry:0',)"
+        )
+        self.assertEqual(logged.output, [warning])
+
+    def test_a_damaged_digest_fails_closed_and_releases_the_claim(self):
+        self.declare('deploy.py')
+        revision = self.stage(SCRIPT_FILES)
+        # Not hex, so building a sanitizer from it raises.
+        ScriptProjectRevision.objects.filter(pk=revision.pk).update(digest='x' * 64)
+        revision.refresh_from_db()
+        with (
+            self.assertLogs('netbox.plugins.netbox_scripts.validation', 'WARNING') as logged,
+            self.assertRaises(RevisionCorruptError),
+        ):
+            validate_revision(revision, job=self.job)
+        revision.refresh_from_db()
+        self.assertEqual(revision.status, RevisionStatusChoices.MATERIALIZED)
+        self.assertIsNone(revision.validation_job)
+        self.assertIsNone(revision.validation_started)
+        self.assertEqual(revision.last_validation_failure, VERIFICATION_REASON)
+        warning = (
+            f'{VALIDATION_WARNING}Revision {revision.pk} of Script Project {self.project.pk} cannot be validated: '
+            "The stored manifest cannot be trusted. ('digest_mismatch',)"
+        )
+        self.assertEqual(logged.output, [warning])
 
     def test_the_verdict_follows_the_snapshot_not_live_script_file_rows(self):
         script_file = self.declare('deploy.py')

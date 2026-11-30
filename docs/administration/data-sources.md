@@ -102,13 +102,17 @@ A pipeline deploying a Data Source Project:
    synchronizations by the same user match the same query, so pipeline runs
    that share a user take turns synchronizing the Data Source, and a run stops
    unless exactly one Job matches. It polls that Job at `/api/core/jobs/<id>/`
-   until its `status` is `completed`, and stops on `failed` or `errored`. The
-   Data Source's own `status` returns to `queued` when a recurring
-   synchronization schedules its next run, so it is no signal to wait for. A
-   successful synchronization queues each Project's reconciliation.
-3. Reconciles the Project over REST, which returns a Job to follow. Poll it
-   at `/api/core/jobs/<id>/` until it completes, then read its
-   `data.revision_id`, the revision it staged.
+   until its `status.value` is `completed`, and stops on `failed` or
+   `errored`. The Data Source's own `status` returns to `queued` when a
+   recurring synchronization schedules its next run, so it is no signal to
+   wait for. A successful synchronization queues each Project's
+   reconciliation.
+3. Reconciles the Project over REST, which returns a Job to follow. It polls
+   that Job at `/api/core/jobs/<id>/` until its `status.value` is
+   `completed`, and stops on `failed` or `errored`, reporting the reason from
+   the Job's `log_entries`. A completed Job's `data.revision_id` names the
+   revision it staged. If it is missing, for example because the Job found
+   its Project deleted, the pipeline stops.
 4. Polls that revision for its verdict and activates it, as described for
    [uploads](uploading.md#over-rest).
 

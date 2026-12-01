@@ -48,6 +48,14 @@ ROWS = (
     ('utilities.htmx.htmx_partial', 'utilities.htmx:htmx_partial'),
     ('users.models.UserConfig.set', 'users.models:UserConfig.set'),
     ('netbox.config.get_config', 'netbox.config:get_config'),
+    (
+        'utilities.tables.register_table_column and core.tables.JobTable',
+        'utilities.tables:register_table_column',
+        'core.tables:JobTable',
+    ),
+    ('django_tables2.Table.paginated_rows', 'django_tables2:Table.paginated_rows'),
+    ('core.views.JobView', 'core.views:JobView.layout'),
+    ('netbox.views.generic.ObjectJobsView', 'netbox.views.generic:ObjectJobsView'),
     ('netbox.tables.columns.ActionsColumn.render', 'netbox.tables.columns:ActionsColumn.render'),
     ('core.tables.JobLogEntryTable', 'core.tables:JobLogEntryTable'),
     (

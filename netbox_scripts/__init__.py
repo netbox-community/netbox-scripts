@@ -33,8 +33,11 @@ class AppConfig(PluginConfig):
         super().ready()
         from django.core.checks import register as register_check
 
+        from core.tables import JobTable
         from netbox_scripts import branching, compat, signals  # noqa: F401
         from netbox_scripts.storage import config as storage_config
+        from netbox_scripts.tables import ScriptInputsColumn
+        from utilities.tables import register_table_column
 
         # The plugin's models are installation-global, so branching is asked to route them
         # to the main schema. Registration is best effort: the check reports unsafe routing and the
@@ -45,6 +48,7 @@ class AppConfig(PluginConfig):
         # The project storage entry is required. The check reports the gap and the storage
         # operations refuse it, following the same split as the branching check above.
         register_check(storage_config.check_storage_configured)
+        register_table_column(ScriptInputsColumn(), 'script_inputs', JobTable)
 
 
 config = AppConfig

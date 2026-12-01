@@ -1,16 +1,25 @@
 {% extends "generic/object.html" %}
+{% load helpers %}
+{% load i18n %}
 {% comment %}
-Detail-view template for the NetBoxScript model.
+Detail-view template for the NetBoxScript model, and the base NetBox's feature tabs extend.
 
-The view class (`NetBoxScriptView` in `views/scripts.py`) declares its layout
-via the `layout = layout.SimpleLayout(...)` attribute. "generic/object.html" renders
-the panels declaratively, so this template only needs to exist to satisfy NetBox's
-per-model template lookup.
-
-Extend the blocks defined by "generic/object.html" to customise:
-
-  - "breadcrumbs" (add parent-context breadcrumbs)
-  - "extra_controls" (add object-specific action buttons)
-  - "subtitle", "tabs", "alerts", "modals" (see "templates/generic/object.html"
-    in the NetBox checkout for the full list).
+NetBox's Jobs tab has no table configuration, so this template adds one there for the optional Script Inputs column.
 {% endcomment %}
+{% block extra_controls %}
+  {% if table.name == "JobTable" %}
+    <button type="button"
+            data-bs-toggle="modal"
+            data-bs-target="#JobTable_config"
+            title="{% trans "Configure Table" %}"
+            class="btn btn-outline-secondary">
+      <i class="mdi mdi-cog" aria-hidden="true"></i> {% trans "Configure Table" %}
+    </button>
+  {% endif %}
+{% endblock extra_controls %}
+{% block modals %}
+  {{ block.super }}
+  {% if table.name == "JobTable" %}
+    {% table_config_form table %}
+  {% endif %}
+{% endblock modals %}

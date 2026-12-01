@@ -54,6 +54,22 @@ def create_scripts_out_of_default_order():
     ]
 
 
+def recorded_inputs(site):
+    """Return a version-one input summary recording a Site by name and redacting a token."""
+    return {
+        'version': 1,
+        'fields': [
+            {
+                'name': 'site',
+                'label': 'Site',
+                'state': 'recorded',
+                'value': {'object_type': 'dcim.site', 'id': 3, 'display': site},
+            },
+            {'name': 'token', 'label': 'Token', 'state': 'redacted'},
+        ],
+    }
+
+
 class SecondSession:
     """
     A separate database session, used to observe what this connection holds.

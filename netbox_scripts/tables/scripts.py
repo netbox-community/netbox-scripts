@@ -3,11 +3,14 @@ from operator import attrgetter
 
 import django_tables2 as tables
 from django.utils.html import format_html
+from django.utils.text import Truncator
 from django.utils.translation import gettext_lazy as _
 
+from core.models import Job
 from netbox.tables import BaseTable, PrimaryModelTable, columns
 from utilities.validators import url_scheme_is_allowed
 
+from ..inputs import format_input_summary
 from ..models import NetBoxScript, ScriptFile, ScriptProject
 from ..scripts.logging import LogLevelChoices
 
@@ -130,6 +133,30 @@ class NetBoxScriptLogTable(BaseTable):
         if not isinstance(url, str) or not url_scheme_is_allowed(url):
             return value
         return format_html('<a href="{}">{}</a>', url, value)
+
+
+class ScriptInputsColumn(tables.Column):
+    """The recorded inputs of each Script run on a page of Jobs."""
+
+    def __init__(self):
+        super().__init__(accessor='pk', verbose_name=_('Script Inputs'), orderable=False, exclude_from_export=True)
+        self.summaries = None
+
+    def render(self, value, table):
+        """Render one Job's recorded values on one line, or the placeholder for a Job without any."""
+        if self.summaries is None:
+            # Both Jobs views defer data, so the page's summaries are read once, in one query.
+            self.summaries = dict(
+                Job.objects.filter(
+                    pk__in=[job.pk for job in table.paginated_rows.data],
+                    object_type__app_label=NetBoxScript._meta.app_label,
+                    object_type__model=NetBoxScript._meta.model_name,
+                ).values_list('pk', 'data__input_summary')
+            )
+        rows = [row for row in format_input_summary(self.summaries.get(value))['rows'] if row['recorded']]
+        if not rows:
+            return table.default
+        return Truncator(', '.join(f'{row["label"]}: {row["text"]}' for row in rows)).chars(200)
 
 
 class ScriptFileTable(PrimaryModelTable):

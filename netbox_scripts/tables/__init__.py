@@ -5,13 +5,20 @@ from .projects import (
     ScriptProjectRevisionTable,
     ScriptProjectTable,
 )
-from .scripts import NetBoxScriptGroupedTable, NetBoxScriptLogTable, NetBoxScriptTable, ScriptFileTable
+from .scripts import (
+    NetBoxScriptGroupedTable,
+    NetBoxScriptLogTable,
+    NetBoxScriptTable,
+    ScriptFileTable,
+    ScriptInputsColumn,
+)
 
 __all__ = (
     'NetBoxScriptGroupedTable',
     'NetBoxScriptLogTable',
     'NetBoxScriptTable',
     'ScriptFileTable',
+    'ScriptInputsColumn',
     'ScriptProjectFileTable',
     'ScriptProjectRevisionFileTable',
     'ScriptProjectRevisionProblemTable',

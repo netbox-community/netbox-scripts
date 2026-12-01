@@ -33,7 +33,7 @@ from ..forms import (
     ScriptFileEditForm,
     ScriptFileFilterForm,
 )
-from ..inputs import summarize_inputs
+from ..inputs import format_input_summary, summarize_inputs
 from ..jobs import NetBoxScriptJob
 from ..models import NetBoxScript, ScriptFile
 from ..object_actions import RunScript
@@ -313,6 +313,7 @@ class NetBoxScriptResultView(generic.ObjectView):
             'job_log_table': JobLogEntryTable(job.log_entries, orderable=False),
             'table': table,
             'output': (job.data or {}).get('output') or '',
+            'inputs': format_input_summary((job.data or {}).get('input_summary')),
             'log_threshold': threshold,
             # A mapping, so the template can look the current level up as well as iterate.
             'log_levels': dict(LogLevelChoices),

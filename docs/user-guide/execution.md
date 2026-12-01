@@ -145,13 +145,13 @@ have `schedule` permission.
 
 ## Read results
 
-The result page shows the Job's status, requesting user, revision, logs and
-output. The **Job Log** holds what the Job itself recorded: the revision it ran,
-and why a run was refused or failed, even when the Script never started. The
-**Script Log** holds what the Script logged, at info and higher levels by
-default. Add `?log_threshold=debug` to include debug records, or
-`?log_threshold=warning` to show warning and failure records. The threshold does
-not filter the Job Log.
+The result page shows the Job's status, requesting user, revision,
+[inputs](#recorded-inputs), logs and output. The **Job Log** holds what the Job
+itself recorded: the revision it ran, and why a run was refused or failed, even
+when the Script never started. The **Script Log** holds what the Script logged,
+at info and higher levels by default. Add `?log_threshold=debug` to include
+debug records, or `?log_threshold=warning` to show warning and failure records.
+The threshold does not filter the Job Log.
 
 The Script's **Jobs** tab shows its history for as long as NetBox retains those
 Job records. Retiring a Script does not delete it or its history. A later
@@ -213,6 +213,21 @@ its inputs. An Event Rule run has no summary. Its Job keeps the rule, the event
 type and the object the event concerns under `event`, never the run's data or
 the event's snapshots. Runs queued by an earlier version of the plugin, and
 later occurrences of their schedules, have no summary.
+
+The result page and the Job page show the summary in an **Inputs** card from
+the moment the run is queued, so the inputs of a scheduled, pending or running
+run can be checked before it finishes. A recorded object reads as the name it
+had then, followed by NetBox's identifier for it, such as `DC 1 (dcim.site:3)`.
+A Job without a summary says that its inputs were not recorded.
+
+To tell runs apart in a table, add the **Script Inputs** column with
+**Configure Table** on a Script's **Jobs** tab. NetBox keeps one column choice
+for every Jobs table, so the column also appears on the Jobs list under
+*Operations > Jobs > Jobs* and on other objects' **Jobs** tabs, where Jobs that
+are not Script runs show a placeholder. The column shows recorded values only.
+Redacted and omitted inputs stay on the **Inputs** card. A cell lists a run's
+values on one line, shortened when long, and a run without a recorded value
+shows a placeholder. Exports leave the column out.
 
 ## Run through the REST API
 

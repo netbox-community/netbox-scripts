@@ -109,12 +109,14 @@ Script Files, like the **Add Script** page. Project `add` permission does not
 authorize uploads to an existing Project.
 
 To deploy from a pipeline, poll the returned revision at
-`/api/plugins/netbox-scripts/project-revisions/<id>/` until its `status` is no
-longer `staging`, `materialized` or `validating`. A `valid` or `retired`
-revision can be activated, an `active` one is already serving, and an
-`invalid` one lists its problems in `validation_errors`. A `storage_failed`
-one was not stored, so upload the file again with `-F confirm_replace=true`.
-Under the Manual policy, activate it:
+`/api/plugins/netbox-scripts/project-revisions/<id>/` until its `status.value`
+is no longer `staging`, `materialized` or `validating`. Give the poll a
+timeout, and stop the deployment when it expires.
+
+A `valid` or `retired` revision can be activated, an `active` one is already
+serving, and an `invalid` one lists its problems in `validation_errors`. A
+`storage_failed` one was not stored, so upload the file again with
+`-F confirm_replace=true`. Under the Manual policy, activate it:
 
 ```bash
 curl -sS -X POST \
@@ -125,9 +127,24 @@ curl -sS -X POST \
 ```
 
 The same request with an earlier `retired` revision returns the Project to it.
-A revision that stays `materialized` with a `last_validation_failure` met a
-problem outside its source, such as an unavailable storage backend. Once that
-is fixed, send the same body to `validate/` to queue its validation again.
+
+A revision can stay `materialized` while no RQ worker is running, after its
+queued validation task was lost, or when an attempt could not start or finish.
+A worker that stops during validation can leave it `validating`. A timeout is
+not a verdict on the source and cancels no queued or running work: a queued
+validation can still run, and an automatic policy can still activate the
+revision.
+
+Find the cause before validating again. A revision that stays `materialized`
+with a `last_validation_failure` met a problem outside its source, such as an
+unavailable storage backend. That reason can be left from an earlier attempt,
+so also check the **Revision validation** Jobs and their logs on the **Jobs**
+page, and the queues and workers under *Admin > System > Background Tasks*.
+Once the cause is fixed, keep polling while the revision's validation Job still
+waits in a queue. Otherwise, send the same body to `validate/` to queue its
+validation again. It accepts a `materialized` revision, and a `validating` one
+only once its 30-minute validation lease has expired, so a validation still in
+progress is not queued twice.
 See the [Script Project reference](../reference/models/scriptproject.md#api)
 for each action's permissions and responses.
 

@@ -148,6 +148,12 @@ Project-relative path. The server log records the full storage location under
 `netbox.plugins.netbox_scripts.storage`, including all mismatch details for
 damaged revisions.
 
+If the Script File snapshot or manifest recorded on the revision fails
+verification, the revision returns to `materialized` with a fixed reason in
+`last_validation_failure`. The validation Job's log keeps the verification
+message, and the problems found are logged as a warning under
+`netbox.plugins.netbox_scripts.validation`.
+
 A Job that reaches its timeout while it reads, writes or removes a stored
 revision is not reported as a storage failure. NetBox ends it as **Errored**
 with the timeout as its error, and a validation Job interrupted before its

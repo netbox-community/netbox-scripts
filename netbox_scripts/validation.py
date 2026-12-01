@@ -123,8 +123,18 @@ def validate_revision(revision, *, job, passthrough=()):
             )
         revision.refresh_from_db()
         return revision
-    except RevisionCorruptError:
-        _revert_to_materialized(revision, job)
+    except RevisionCorruptError as error:
+        logger.warning(
+            'Revision %s of Script Project %s cannot be validated: %s %r',
+            revision.pk,
+            revision.project_id,
+            error,
+            error.reasons,
+        )
+        reason = _(
+            'The stored Script File snapshot or manifest failed verification. Check the server logs for details.'
+        )
+        _revert_to_materialized(revision, job, str(reason))
         raise
 
     if not entries:
@@ -414,8 +424,8 @@ def _failure_reason(error, replacement=None):
     return f'{type(error).__name__}: {error} {inner}'.strip() if inner else f'{type(error).__name__}: {error}'
 
 
-def _revert_to_materialized(revision, job, reason=''):
-    """Give the claim back after environment trouble, recording why, under the ownership fence."""
+def _revert_to_materialized(revision, job, reason):
+    """Release the validation claim and record the failure if the Job still owns it."""
     ScriptProjectRevision.objects.filter(
         pk=revision.pk,
         status=RevisionStatusChoices.VALIDATING,

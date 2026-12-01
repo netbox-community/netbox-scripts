@@ -21,8 +21,10 @@ from ..constants import ACTIVATABLE_REVISION_STATUSES, MAX_SOURCE_DISPLAY_SIZE
 from ..models import ScriptFile, ScriptProject, ScriptProjectRevision
 from ..storage import config, store
 from ..storage.exceptions import ActivationError, RevisionCorruptError, StorageError
+from ..storage.locks import project_lock
 from ..storage.manifest import validate_manifest
 from ..storage.paths import revision_key
+from ..storage.service import require_default_database
 from ..tables import ScriptProjectRevisionFileTable, ScriptProjectRevisionProblemTable
 from ..ui import (
     ScriptProjectRevisionDiscoveryPanel,
@@ -299,16 +301,21 @@ class ScriptProjectRevisionActivateView(RevisionServiceView):
     def post(self, request, **kwargs):
         """Activate the revision, reporting a refusal rather than raising at the user."""
         revision = self.get_object(**kwargs)
-        try:
-            result = activation.activate_revision(revision)
-        except (ActivationError, RevisionCorruptError) as error:
-            # Expected refusals: the revision moved on, or its stored tree no longer matches.
-            messages.error(request, _('The revision could not be activated: {error}').format(error=error))
-        except (StorageError, OSError):
-            logger.exception('Could not activate revision %s of Script Project %s.', revision.pk, revision.project_id)
-            messages.error(request, _('The revision could not be activated.'))
-        else:
-            messages.success(request, activation_message(revision, result.scripts))
+        with project_lock(revision.project.storage_key, using=require_default_database(revision)):
+            # Checked again under the lock, or a revision activated meanwhile takes the service's repair path.
+            revision = self.get_object(**kwargs)
+            try:
+                result = activation.activate_revision(revision)
+            except (ActivationError, RevisionCorruptError) as error:
+                # Expected refusals: the revision moved on, or its stored tree no longer matches.
+                messages.error(request, _('The revision could not be activated: {error}').format(error=error))
+            except (StorageError, OSError):
+                logger.exception(
+                    'Could not activate revision %s of Script Project %s.', revision.pk, revision.project_id
+                )
+                messages.error(request, _('The revision could not be activated.'))
+            else:
+                messages.success(request, activation_message(revision, result.scripts))
         return redirect(self.return_url(revision))
 
 

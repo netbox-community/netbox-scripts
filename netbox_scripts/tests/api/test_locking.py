@@ -1,5 +1,5 @@
 """
-Lock ordering for the REST write paths, the Project bulk edit and import, and Project deletion.
+Lock ordering for the REST and UI write paths.
 
 Every statement that locks or writes a target row is observed from a second session, which must find the owning
 Projects' locks already taken. A probe at save() runs after NetBox's own row lock, so it cannot see the order. A
@@ -37,7 +37,7 @@ from utilities.testing import post_data
 
 
 class WriteLockOrderTestCase(ObjectPermissionTestMixin, TransactionTestCase):
-    """REST writes, Project bulk edits and imports, and Project deletions take the owning Projects' locks first."""
+    """Write paths take the owning Projects' locks first."""
 
     client_class = APIClient
 
@@ -364,6 +364,57 @@ class WriteLockOrderTestCase(ObjectPermissionTestMixin, TransactionTestCase):
 
         self.assertEqual(response.status_code, 200, response.content)
         self.assertEqual(observed, [False])
+        self.assert_locks_released((self.project,))
+
+    def test_the_project_activate_route_holds_the_project_lock_through_its_service_call(self):
+        self.grant(ScriptProject, 'activate')
+        revision = service.stage_revision(self.project, {'deploy.py': b'print("deploy")\n'}).revision
+        ScriptProjectRevision.objects.filter(pk=revision.pk).update(
+            status=RevisionStatusChoices.VALID, discovered_scripts=[record()]
+        )
+        client = Client()
+        client.force_login(self.user)
+        observed = []
+
+        def handoff(candidate):
+            with SecondSession() as other:
+                observed.append(other.can_lock(self.project.storage_key))
+            return activate_revision(candidate)
+
+        self.assert_locks_released((self.project,))
+        with mock.patch('netbox_scripts.activation.activate_revision', handoff):
+            response = client.post(
+                reverse('plugins:netbox_scripts:scriptproject_activate', args=[self.project.pk]),
+                {'revision_id': revision.pk},
+            )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(observed, [False])
+        self.assertEqual(ScriptProject.objects.get(pk=self.project.pk).active_revision_id, revision.pk)
+        self.assert_locks_released((self.project,))
+
+    def test_the_revision_activate_route_holds_the_project_lock_through_its_service_call(self):
+        self.grant(ScriptProject, 'activate')
+        revision = service.stage_revision(self.project, {'deploy.py': b'print("deploy")\n'}).revision
+        ScriptProjectRevision.objects.filter(pk=revision.pk).update(
+            status=RevisionStatusChoices.VALID, discovered_scripts=[record()]
+        )
+        client = Client()
+        client.force_login(self.user)
+        observed = []
+
+        def handoff(candidate):
+            with SecondSession() as other:
+                observed.append(other.can_lock(self.project.storage_key))
+            return activate_revision(candidate)
+
+        self.assert_locks_released((self.project,))
+        with mock.patch('netbox_scripts.activation.activate_revision', handoff):
+            response = client.post(reverse('plugins:netbox_scripts:scriptprojectrevision_activate', args=[revision.pk]))
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(observed, [False])
+        self.assertEqual(ScriptProject.objects.get(pk=self.project.pk).active_revision_id, revision.pk)
         self.assert_locks_released((self.project,))
 
     def test_the_probe_detects_a_row_lock_without_a_project_lock(self):

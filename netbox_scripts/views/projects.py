@@ -41,7 +41,8 @@ from ..models import ScriptProject, ScriptProjectRevision
 from ..object_actions import ActivateRevision, AddScript, ReconcileSource, RepairScripts
 from ..permissions import GATED_SOURCE_FIELDS, refuse_unpermitted_source_change
 from ..storage.exceptions import ActivationError, RevisionCorruptError, StorageError
-from ..storage.locks import project_write_lock
+from ..storage.locks import project_lock, project_write_lock
+from ..storage.service import require_default_database
 from ..tables import ScriptProjectFileTable, ScriptProjectRevisionTable, ScriptProjectTable
 from ..ui import ScriptProjectPanel, ScriptProjectSourcePanel, ScriptProjectStatePanel
 from .revisions import activation_message
@@ -103,11 +104,8 @@ class ScriptProjectActivateView(generic.ObjectView):
     Confirm and activate a particular validated revision of a Script Project.
 
     GET offers the accepted source when it is eligible, otherwise the newest eligible revision.
-    POST uses only the revision identity submitted with that confirmation and refuses a missing,
-    foreign or no-longer-eligible revision.
-
-    The service re-reads and re-verifies everything under the project lock, so this view chooses
-    a candidate and reports the outcome rather than deciding anything itself.
+    POST uses only the revision identity submitted with that confirmation, and checks and activates
+    it under one project lock, refusing a missing, foreign or no-longer-eligible revision.
     """
 
     queryset = ScriptProject.objects.select_related('data_source')
@@ -136,25 +134,28 @@ class ScriptProjectActivateView(generic.ObjectView):
     def post(self, request, **kwargs):
         """Activate the confirmed revision, reporting a refusal rather than raising at the user."""
         project = self.get_object(**kwargs)
-        form = ScriptProjectActivationForm(request.POST, project=project)
-        if not form.is_valid():
-            if project.activatable_revision() is None:
-                messages.error(request, _('This Project has no validated revision to activate.'))
-            else:
-                messages.error(request, _('The confirmed revision can no longer be activated.'))
-            return redirect(project.get_absolute_url())
-        candidate = form.cleaned_data['revision_id']
-        try:
-            result = activation.activate_revision(candidate)
-        except (ActivationError, RevisionCorruptError) as error:
-            # Expected refusals: the revision moved on, or its stored tree no longer matches.
-            # The project keeps serving whatever it served before.
-            messages.error(request, _('The revision could not be activated: {error}').format(error=error))
-            return redirect(project.get_absolute_url())
-        except (StorageError, OSError):
-            logger.exception('Could not activate revision %s of Script Project %s.', candidate.pk, project.pk)
-            messages.error(request, _('The revision could not be activated.'))
-            return redirect(project.get_absolute_url())
+        with project_lock(project.storage_key, using=require_default_database(project)):
+            # Checked again under the lock, or a revision activated meanwhile takes the service's repair path.
+            project = self.get_object(**kwargs)
+            form = ScriptProjectActivationForm(request.POST, project=project)
+            if not form.is_valid():
+                if project.activatable_revision() is None:
+                    messages.error(request, _('This Project has no validated revision to activate.'))
+                else:
+                    messages.error(request, _('The confirmed revision can no longer be activated.'))
+                return redirect(project.get_absolute_url())
+            candidate = form.cleaned_data['revision_id']
+            try:
+                result = activation.activate_revision(candidate)
+            except (ActivationError, RevisionCorruptError) as error:
+                # Expected refusals: the revision moved on, or its stored tree no longer matches.
+                # The project keeps serving whatever it served before.
+                messages.error(request, _('The revision could not be activated: {error}').format(error=error))
+                return redirect(project.get_absolute_url())
+            except (StorageError, OSError):
+                logger.exception('Could not activate revision %s of Script Project %s.', candidate.pk, project.pk)
+                messages.error(request, _('The revision could not be activated.'))
+                return redirect(project.get_absolute_url())
         messages.success(request, activation_message(candidate, result.scripts))
         return redirect(project.get_absolute_url())
 

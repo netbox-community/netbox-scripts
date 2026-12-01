@@ -9,6 +9,7 @@ from netbox_scripts.choices import RevisionStatusChoices
 from netbox_scripts.models import NetBoxScript, ScriptFile, ScriptProject, ScriptProjectRevision
 from netbox_scripts.storage import config, service
 from netbox_scripts.storage.exceptions import ActivationError, StorageError
+from netbox_scripts.storage.locks import project_lock
 from netbox_scripts.tables import ScriptProjectRevisionProblemTable
 from netbox_scripts.tests.plugin_testing import ObjectPermissionTestMixin
 from netbox_scripts.ui import ScriptProjectRevisionPanel
@@ -166,6 +167,24 @@ class RevisionServiceViewTestCase(ObjectPermissionTestMixin, TestCase):
         ScriptProjectRevision.objects.filter(pk=materialized.pk).update(status=RevisionStatusChoices.MATERIALIZED)
 
         self.assertHttpStatus(self.client.post(self.url(materialized, 'activate')), 404)
+
+    def test_a_revision_activated_while_the_request_waits_for_the_lock_is_refused(self):
+        self.grant(ScriptProject, 'view', 'activate')
+        activation.activate_revision(self.valid_revision(records=[]))
+        candidate = self.valid_revision()
+
+        def overtaken(storage_key, *, using):
+            activation.activate_revision(candidate)
+            NetBoxScript.objects.filter(project=self.project).update(display_name='Drifted')
+            return project_lock(storage_key, using=using)
+
+        with mock.patch('netbox_scripts.views.revisions.project_lock', overtaken):
+            response = self.client.post(self.url(candidate, 'activate'))
+
+        self.assertHttpStatus(response, 404)
+        self.project.refresh_from_db()
+        self.assertEqual(self.project.active_revision_id, candidate.pk)
+        self.assertEqual(NetBoxScript.objects.get(project=self.project).display_name, 'Drifted')
 
     def test_deactivating_retires_the_revision_and_its_scripts(self):
         self.grant(ScriptProject, 'view', 'activate')

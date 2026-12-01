@@ -153,6 +153,11 @@ with the timeout as its error, and a validation Job interrupted before its
 verdict also returns its revision to `materialized`. A Script run ends as
 **Failed** instead, with the timeout in its Job log.
 
+A validation Job that reaches its timeout before its verdict shows a fixed
+timeout message. The server log keeps the original timeout and its full
+traceback, which can name server paths, under the
+`netbox.plugins.netbox_scripts.jobs` logger.
+
 **An `invalid` verdict does not clear when the host changes.** Identical source
 and Script File selection reuse the revision and its existing verdict.
 Installing a missing distribution and uploading the same content therefore

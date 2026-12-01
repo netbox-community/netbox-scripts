@@ -20,6 +20,7 @@ from netbox_scripts.choices import ActivationPolicyChoices, FileDiscoveryStatusC
 from netbox_scripts.constants import VALIDATION_JOB_TIMEOUT, VALIDATION_LEASE_SECONDS
 from netbox_scripts.jobs import ProjectStorageCleanupJob, RevisionValidationJob
 from netbox_scripts.models import ScriptFile, ScriptProject, ScriptProjectRevision
+from netbox_scripts.runtime.cache import local_revision_dir
 from netbox_scripts.runtime.exceptions import (
     DiscoveryError,
     InvalidModulePathError,
@@ -1258,6 +1259,60 @@ class RevisionValidationJobTestCase(ValidationTestMixin, TestCase):
         revision.refresh_from_db()
         self.assertEqual(revision.status, RevisionStatusChoices.MATERIALIZED)
         self.assertEqual(revision.last_validation_failure, f'JobTimeoutException: {timeout}')
+
+    def test_a_script_import_timeout_keeps_runtime_identities_out_of_the_job(self):
+        self.declare('deploy.py')
+        revision = self.stage({'deploy.py': b'import time\ntime.sleep(0)\n' + SCRIPT_FILES['deploy.py']})
+        storage_key = str(self.project.storage_key)
+        namespace = revision_module_name(storage_key, revision.digest)
+        runtime_dir = local_revision_dir(storage_key, revision.digest)
+        identities = (storage_key, uuid.UUID(storage_key).hex, revision.digest, str(self.cache_root), PRIVATE_ROOT)
+        cases = (
+            ('rq', f'Task exceeded maximum timeout value ({VALIDATION_JOB_TIMEOUT} seconds)'),
+            ('private', f'Timeout importing {namespace} from {runtime_dir}/deploy.py'),
+        )
+
+        for case, message in cases:
+            with self.subTest(case=case):
+                timeout = JobTimeoutException(message)
+                with (
+                    mock.patch('time.sleep', side_effect=timeout) as pause,
+                    self.assertLogs('netbox.plugins.netbox_scripts.jobs', 'ERROR') as logged,
+                ):
+                    job = RevisionValidationJob.enqueue(immediate=True, revision_pk=revision.pk)
+
+                pause.assert_called_once_with(0)
+                job.refresh_from_db()
+                revision.refresh_from_db()
+                self.assertEqual(job.status, JobStatusChoices.STATUS_ERRORED)
+                self.assertEqual(job.error, "JobTimeoutException('Revision validation timed out.')")
+                self.assertEqual(revision.status, RevisionStatusChoices.MATERIALIZED)
+                self.assertIsNone(revision.validation_job_id)
+                job_log = '\n'.join(entry['message'] for entry in job.log_entries)
+                self.assertIn('Revision validation timed out and needs another run.', job_log)
+                self.assertIn('JobTimeoutException: Revision validation timed out.', job_log)
+                persisted = '\n'.join((job_log, job.error, revision.last_validation_failure))
+                for identity in identities:
+                    self.assertNotIn(identity, persisted)
+                self.assertIn(str(runtime_dir), '\n'.join(logged.output))
+                self.assertIs(logged.records[0].exc_info[1], timeout)
+
+        job = RevisionValidationJob.enqueue(immediate=True, revision_pk=revision.pk)
+        job.refresh_from_db()
+        revision.refresh_from_db()
+        self.assertEqual(job.status, JobStatusChoices.STATUS_COMPLETED)
+        self.assertEqual(revision.status, RevisionStatusChoices.VALID)
+
+    def test_a_non_timeout_error_from_validation_escapes_unchanged(self):
+        revision = self.stage(SCRIPT_FILES)
+        error = RuntimeError('database unavailable')
+
+        with mock.patch.object(jobs, 'validate_revision', side_effect=error):
+            job = RevisionValidationJob.enqueue(immediate=True, revision_pk=revision.pk)
+        job.refresh_from_db()
+
+        self.assertEqual(job.status, JobStatusChoices.STATUS_ERRORED)
+        self.assertEqual(job.error, repr(error))
 
     def test_a_script_file_import_failure_keeps_its_job_log_line(self):
         self.declare('deploy.py')

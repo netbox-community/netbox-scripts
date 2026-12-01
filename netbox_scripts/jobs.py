@@ -532,6 +532,11 @@ class RevisionValidationJob(JobRunner):
             )
             self.logger.error(detail)
             raise JobFailed() from error
+        except JobTimeoutException:
+            logger.exception('Validation of revision %s timed out.', revision_pk)
+            self.logger.error(_('Revision validation timed out and needs another run.'))
+            # NetBox persists unhandled tracebacks, so raise a fresh timeout without private runtime details.
+            raise JobTimeoutException('Revision validation timed out.') from None
         if revision.status == RevisionStatusChoices.INVALID:
             self.logger.warning(
                 _('The revision is invalid, {count} problem(s) recorded.').format(count=len(revision.validation_errors))

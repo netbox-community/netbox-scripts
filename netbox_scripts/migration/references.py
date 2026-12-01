@@ -14,6 +14,7 @@ from core.models import Job
 from utilities.forms import restrict_form_fields
 
 from ..execution import LOAD_FAILURES, ScriptNotExecutableError, script_class_context
+from ..inputs import summarize_inputs
 from ..runtime.exceptions import ScriptResolutionError
 from ..validation import storage_failure_reason
 from . import cutover, mapping
@@ -515,6 +516,7 @@ def _recreate(run, entry, script, schedule_at, user, recreated):
         commit = data.pop('_commit', True)
         for name in ('_schedule_at', '_interval', '_notifications'):
             data.pop(name, None)
+        input_summary = summarize_inputs(instance, form)
     with transaction.atomic():
         job = NetBoxScriptJob.enqueue_run(
             script,
@@ -524,6 +526,7 @@ def _recreate(run, entry, script, schedule_at, user, recreated):
             schedule_at=schedule_at,
             interval=entry['interval'],
             notifications=entry['notifications'],
+            input_summary=input_summary,
             queue_name=entry['queue_name'],
             job_timeout=entry['job_timeout'],
         )

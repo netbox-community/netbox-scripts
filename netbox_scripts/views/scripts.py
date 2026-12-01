@@ -33,6 +33,7 @@ from ..forms import (
     ScriptFileEditForm,
     ScriptFileFilterForm,
 )
+from ..inputs import summarize_inputs
 from ..jobs import NetBoxScriptJob
 from ..models import NetBoxScript, ScriptFile
 from ..object_actions import RunScript
@@ -220,6 +221,7 @@ class NetBoxScriptRunView(generic.ObjectView):
                 schedule_at=schedule_at,
                 interval=interval,
                 notifications=notifications,
+                input_summary=summarize_inputs(instance, form),
                 # The worker is another process, so the request has to be picklable and
                 # stripped of anything sensitive before it travels.
                 request=copy_safe_request(request),

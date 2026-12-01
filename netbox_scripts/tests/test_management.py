@@ -18,7 +18,7 @@ from netbox_scripts.models import NetBoxScript, ScriptProject
 from netbox_scripts.runtime.exceptions import LocalCacheError, ScriptFileImportError
 from netbox_scripts.scripts import BaseScript
 from netbox_scripts.tests.test_execution import MAKES_A_TAG, RAISES, REPORTS_ITS_EVENT, ScriptJobTestMixin
-from netbox_scripts.tests.views.test_run import CHECKS_A_PATH
+from netbox_scripts.tests.views.test_run import CHECKS_A_PATH, TAKES_MULTIPLE_VALUES
 
 
 class RunCustomScriptCommandTestCase(ScriptJobTestMixin, TestCase):
@@ -51,6 +51,25 @@ class RunCustomScriptCommandTestCase(ScriptJobTestMixin, TestCase):
         # Asserted alongside the absence, so this cannot pass because the run never happened.
         self.assertEqual(self.script().jobs.first().status, JobStatusChoices.STATUS_COMPLETED)
         self.assertFalse(Tag.objects.filter(slug='from-revision').exists())
+
+    def test_the_run_records_its_input_summary(self):
+        self.publish({'deploy.py': TAKES_MULTIPLE_VALUES})
+
+        self.run_command('deploy.PickValues', data='{"label": "cli", "protocols": ["telnet"]}')
+
+        self.assertEqual(
+            self.script().jobs.get().data['input_summary']['fields'],
+            [
+                {'name': 'tags', 'label': 'Tags', 'state': 'recorded', 'value': []},
+                {
+                    'name': 'protocols',
+                    'label': 'Protocols',
+                    'state': 'recorded',
+                    'value': [{'value': 'telnet', 'label': 'Telnet'}],
+                },
+                {'name': 'label', 'label': 'Label', 'state': 'redacted'},
+            ],
+        )
 
     def test_the_project_qualified_name_resolves(self):
         self.publish({'deploy.py': MAKES_A_TAG})

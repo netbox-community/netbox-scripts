@@ -11,6 +11,7 @@ from django.utils.translation import gettext_lazy as _
 from core.choices import JobNotificationChoices, JobStatusChoices
 
 from ...execution import LOAD_FAILURES, ScriptNotExecutableError, build_attribution_request, script_class_context
+from ...inputs import summarize_inputs
 from ...jobs import NetBoxScriptJob
 from ...models import NetBoxScript
 from ...scripts.logging import LogLevelChoices
@@ -69,7 +70,7 @@ class Command(BaseCommand):
                 raise CommandError(
                     _('The Script could not be loaded from its source: {error}').format(error=error)
                 ) from error
-            values = self.values(script_class(), options['data'])
+            values, input_summary = self.inputs(script_class(), options['data'])
 
         user = self.user(options['user'])
         # In this process rather than a worker, so the caller waits and reads the exit status.
@@ -81,6 +82,7 @@ class Command(BaseCommand):
                 user=user,
                 request=build_attribution_request(user),
                 notifications=options['notifications'],
+                input_summary=input_summary,
                 immediate=True,
             )
         except (ImproperlyConfigured, ScriptNotExecutableError) as error:
@@ -128,8 +130,8 @@ class Command(BaseCommand):
         names = ', '.join(f'{item.project.key}:{item.full_name}' for item in listed)
         return names, len(found) > LISTED_CANDIDATES
 
-    def values(self, instance, raw):
-        """Return the variable values a run receives, validated by the script class's own form."""
+    def inputs(self, instance, raw):
+        """Return the variable values a run receives and their summary, validated by the script class's own form."""
         data = {}
         if raw:
             try:
@@ -145,7 +147,7 @@ class Command(BaseCommand):
         values = dict(form.cleaned_data)
         for name in EXECUTION_PARAMETERS:
             values.pop(name, None)
-        return values
+        return values, summarize_inputs(instance, form)
 
     def user(self, username):
         """Return the user a run is recorded against, refusing a name that does not exist."""

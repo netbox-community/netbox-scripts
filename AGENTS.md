@@ -83,6 +83,7 @@ netbox_scripts/
     source.py             Built-in feature reads
   branching.py            Global-model routing and safety checks
   execution.py            Per-run transaction, request and event context
+  inputs.py               Run input summaries recorded on the Job
   permissions.py          Object-scoped declaration and source-field checks
   validation.py           Validation lease, verdicts and error classification
   activation.py           Activation, deactivation and Script synchronization

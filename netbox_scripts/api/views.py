@@ -43,6 +43,7 @@ from ..ingestion import (
     script_file_edit,
     uploaded_source_path,
 )
+from ..inputs import summarize_inputs
 from ..jobs import NetBoxScriptJob, ProjectReconciliationJob, ProjectScriptFileRefreshJob
 from ..models import NetBoxScript, ScriptFile, ScriptProject, ScriptProjectRevision
 from ..storage import config
@@ -554,6 +555,7 @@ class NetBoxScriptViewSet(NetBoxModelViewSet):
                 schedule_at=parameters.get('schedule_at'),
                 interval=parameters.get('interval'),
                 notifications=parameters.get('notifications'),
+                input_summary=summarize_inputs(instance, form),
                 # The worker is another process, so the request has to be picklable and sanitized.
                 request=copy_safe_request(request),
                 user=request.user,

@@ -137,6 +137,7 @@ ROWS = (
     ),
     ('core.models.Job.start', 'core.models:Job.start'),
     ('netbox.jobs.JobRunner.handle', 'netbox.jobs:JobRunner.handle'),
+    ('netbox.jobs.JobRunner._reschedule', 'netbox.jobs:JobRunner._reschedule'),
     ('rq.exceptions.NoSuchJobError', 'rq.exceptions:NoSuchJobError'),
     ('netaddr.IPAddress and .IPNetwork', 'netaddr:IPAddress', 'netaddr:IPNetwork'),
     ('core.models.AutoSyncRecord', 'core.models:AutoSyncRecord'),

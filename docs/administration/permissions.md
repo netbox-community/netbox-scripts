@@ -151,5 +151,6 @@ Script File `delete` does not enable a deletion route, even though NetBox lists
 it as a standard model action. Deselecting a file disables its declaration
 rather than deleting it.
 
-**Viewing execution results** requires `core.view_job`. Logs and output are
+**Viewing execution results** requires `core.view_job`. Logs, output and the
+[summary of a run's inputs](../user-guide/execution.md#recorded-inputs) are
 stored on NetBox Jobs and use that permission, not a separate plugin action.

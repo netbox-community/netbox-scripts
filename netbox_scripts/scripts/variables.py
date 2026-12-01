@@ -35,11 +35,14 @@ class ScriptVariable:
     A variable declares one input of a script and knows how to materialize itself as a
     Django form field. Subclasses pick the field through form_field and seed
     field_attrs with the keyword arguments that field needs.
+
+    record_input sets what a run's Job records of the value: None follows the default
+    policy, True records the permitted summary, and False redacts the value.
     """
 
     form_field = forms.CharField
 
-    def __init__(self, label='', description='', default=None, required=True, widget=None):
+    def __init__(self, label='', description='', default=None, required=True, widget=None, *, record_input=None):
         # Copy any pre-seeded attributes so every instance owns its own dictionary,
         # even when a subclass declares field_attrs at class level
         self.field_attrs = dict(getattr(self, 'field_attrs', {}))
@@ -52,6 +55,7 @@ class ScriptVariable:
         if widget:
             self.field_attrs['widget'] = widget
         self.field_attrs['required'] = required
+        self.record_input = record_input
 
     def as_field(self):
         """

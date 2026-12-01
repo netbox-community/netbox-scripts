@@ -189,7 +189,7 @@ class RunAPITestCase(RunViewTestMixin, PluginAPIViewTestCase, APITestCase):
         self.assertNotIn('class_name', response.data)
 
     def test_the_envelope_carries_the_variable_values_to_the_run(self):
-        # The Job row records no input values, so this is observed at the call.
+        # Observed at the call, since the row keeps a summary rather than the values.
         self.grant('view', 'run')
         captured = {}
         original = NetBoxScriptJob.enqueue_run
@@ -203,6 +203,20 @@ class RunAPITestCase(RunViewTestMixin, PluginAPIViewTestCase, APITestCase):
 
         self.assertEqual(captured['data'], {'label': 'made-over-rest'})
         self.assertIs(captured['commit'], False)
+
+    def test_a_queued_run_records_its_input_summary(self):
+        self.grant('view', 'run')
+        self.grant('view', model=Job)
+
+        response = self.post_run({'data': {'label': 'made-over-rest'}})
+        summary = Job.objects.get(pk=response.data['id']).data['input_summary']
+        job_response = self.client.get(
+            reverse('core-api:job-detail', kwargs={'pk': response.data['id']}), **self.header
+        )
+
+        self.assertEqual(summary['fields'], [{'name': 'label', 'label': 'Label', 'state': 'redacted'}])
+        self.assertEqual(job_response.data['data']['input_summary'], summary)
+        self.assertNotIn('made-over-rest', json.dumps(job_response.data['data']))
 
     def test_an_execution_parameter_never_reaches_the_script_as_a_variable(self):
         self.grant('view', 'run', 'schedule')

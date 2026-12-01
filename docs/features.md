@@ -28,8 +28,10 @@ undo external actions. See [Running Scripts](user-guide/execution.md).
 
 One-shot runs use the revision pinned when requested. Recurring runs use the
 active revision at each occurrence. Each run records its status, revision, log
-and output on a Job. The Script's **Jobs** tab shows the history NetBox retains,
-including history for a Script that has been retired.
+and output on a Job, and every run except an Event Rule run also records a
+[summary of its inputs](user-guide/execution.md#recorded-inputs). The Script's
+**Jobs** tab shows the history NetBox retains, including history for a Script
+that has been retired.
 
 ### Execution defaults
 
@@ -92,7 +94,6 @@ explain which operations produce those events.
 | Uploading helper modules, archives, and other resources | Uploads accept one Script File at a time. Use a Data Source for helper files and resources. |
 | A repository manifest declaring its own script files | Select Script Files on the Project in NetBox. |
 | Declared pip requirements | Revision dependencies are not read or installed. |
-| Recorded input values | Jobs record the Script, revision and result, but not submitted inputs. |
 | Recurring runs carrying an upload | An uploaded file can be used for a one-shot run, not a recurrence. |
 | Legacy Reports | Classes with `test_*` methods and no `run()` are rejected. Rewrite them as Scripts with a `run()` method. |
 | A permanent `extras.scripts` layer | Legacy imports are transitional and are expected to stop working with NetBox v5.0. Move to the plugin's authoring API before that upgrade. |

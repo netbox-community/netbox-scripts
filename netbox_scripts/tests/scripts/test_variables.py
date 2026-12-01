@@ -344,6 +344,14 @@ class ScriptVariableFieldRenderingTestCase(TestCase):
         var = TextVar(widget=forms.HiddenInput())
         self.assertIsInstance(var.as_field().widget, forms.HiddenInput)
 
+    def test_record_input_stays_off_the_form_field(self):
+        variable = StringVar(record_input=True)
+
+        self.assertNotIn('record_input', variable.field_attrs)
+        self.assertIs(variable.record_input, True)
+        self.assertIsInstance(variable.as_field(), forms.CharField)
+        self.assertIsNone(StringVar().record_input)
+
 
 class ScriptVariableExtensionTestCase(TestCase):
     def test_class_level_field_attrs_stay_instance_independent(self):

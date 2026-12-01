@@ -39,7 +39,8 @@ Scripts.
 
 Variables become form fields. For form-based runs, their cleaned values reach
 `run()` through `data`. All types accept `label`, `description`, `default`,
-`required` and `widget`. Variables are required by default unless noted below.
+`required`, `widget` and `record_input`. Variables are required by default
+unless noted below.
 
 | Class | Purpose | Type-specific arguments |
 |---|---|---|
@@ -70,6 +71,28 @@ files or large fields can put even a small file on disk.
 an earlier occurrence may have read or closed. The request is rejected before a
 Job is created. Use a one-shot run instead. An optional `FileVar` left empty does
 not prevent recurrence.
+
+### Recorded inputs
+
+A run's Job keeps a summary of its inputs. `record_input` sets what the summary
+keeps of a variable:
+
+| `record_input` | The summary keeps |
+|---|---|
+| Not set | The type's default, below. |
+| `True` | The value, in its summary form. A file still keeps only its name and size. |
+| `False` | The variable's name, marked redacted. |
+
+By default, `StringVar`, `TextVar` and any variable rendered with a password
+input are redacted, so a credential typed into a form is not kept unless its
+author records it. The rendered widget decides, including one a custom field
+or the Script's own form sets. A subclass of a built-in type follows that
+type's default. Any other variable type is redacted when it takes text and
+omitted otherwise, unless its declaration sets `record_input`. The other
+built-in types keep their value: an object as its type, ID and name when the
+run was queued, a choice with its label, a file as its name and size, and
+numbers, dates and addresses in their validated form. Anyone who can view the
+Job can read the summary. See [Recorded inputs](execution.md#recorded-inputs).
 
 ## Object selection
 
@@ -372,6 +395,9 @@ The plugin reimplements the built-in authoring API, with these differences:
 - Each recurring occurrence receives its own copy of the queued inputs. The
   built-in implementation passes changes a Script makes to `data` on to later
   occurrences.
+- Every run except an Event Rule run records a summary of its inputs on its
+  Job, as described in [Recorded inputs](#recorded-inputs). The built-in
+  implementation records none.
 - A run fails if its Script leaves its transaction unable to commit, for
   example after catching an `IntegrityError` without a protecting savepoint.
   The built-in implementation reports such a run as completed.

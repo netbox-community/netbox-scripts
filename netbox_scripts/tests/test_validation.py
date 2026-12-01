@@ -910,6 +910,17 @@ class ClassificationTestCase(TestCase):
         self.assertIn('tools.deploy', cleaned)
         self.assertIsNone(sanitize(None))
 
+    def test_the_sanitizer_handles_malformed_digests(self):
+        storage_key = '9f1c6d24-0b2a-4d3e-8f57-2c9a4b6e1d80'
+        for case, digest in (('malformed', 'x' * 64), ('empty', ''), ('short', 'a')):
+            with self.subTest(case=case):
+                sanitize = build_error_sanitizer(storage_key, digest)
+                prefix = revision_module_name(storage_key, digest)
+                self.assertEqual(
+                    sanitize(f'{prefix}.tools.deploy failed in {storage_key} at {digest}.'),
+                    f'tools.deploy failed in <storage> at {digest}.',
+                )
+
     def test_the_storage_failure_reason_table(self):
         cases = (
             (StorageError('backend text'), STORAGE_REASON),
@@ -1273,6 +1284,23 @@ class RevisionValidationJobTestCase(ValidationTestMixin, TestCase):
             [entry['message'] for entry in job.log_entries],
             [f'Revision {revision.pk} no longer exists, nothing to validate.'],
         )
+
+    def test_a_malformed_revision_digest_fails_the_job(self):
+        self.declare('deploy.py')
+        revision = self.stage(SCRIPT_FILES)
+        ScriptProjectRevision.objects.filter(pk=revision.pk).update(digest='x' * 64)
+
+        job = RevisionValidationJob.enqueue(immediate=True, revision_pk=revision.pk)
+        job.refresh_from_db()
+        revision.refresh_from_db()
+
+        self.assertEqual(job.status, JobStatusChoices.STATUS_FAILED)
+        self.assertEqual(job.error, '')
+        self.assertEqual(
+            [entry['message'] for entry in job.log_entries],
+            ['Revision validation could not complete and needs another run: The stored manifest cannot be trusted.'],
+        )
+        self.assertEqual(revision.status, RevisionStatusChoices.MATERIALIZED)
 
     def test_a_does_not_exist_for_a_surviving_revision_escapes_unchanged(self):
         revision = self.stage(SCRIPT_FILES)

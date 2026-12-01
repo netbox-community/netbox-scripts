@@ -665,12 +665,13 @@ class ScriptProjectAPIViewTestCase(PluginAPIViewTestCases.APIViewTestCase):
             with self.subTest(failure=type(failure).__name__):
                 with (
                     mock.patch.object(store, 'verify_revision_tree', side_effect=failure),
-                    self.assertLogs('netbox.plugins.netbox_scripts.api', 'ERROR'),
+                    self.assertLogs('netbox.plugins.netbox_scripts.api', 'ERROR') as logs,
                 ):
                     response = self.post_action(project, 'activate', {'revision': revision.pk})
                 self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
                 self.assertEqual(str(response.data['detail']), 'The revision could not be activated.')
                 self.assertNotIn('private', str(response.data))
+                self.assertIs(logs.records[0].exc_info[1], failure)
         project.refresh_from_db()
         self.assertIsNone(project.active_revision_id)
 

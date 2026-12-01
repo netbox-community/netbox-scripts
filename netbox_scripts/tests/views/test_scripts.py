@@ -25,6 +25,7 @@ from netbox_scripts.tests.plugin_testing import (
     create_scripts_out_of_default_order,
     refresh_count,
 )
+from netbox_scripts.ui import NetBoxScriptPanel, NetBoxScriptStatePanel, ScriptFilePanel
 from users.models import ObjectPermission, UserConfig
 from utilities.testing import TestCase, create_tags, post_data
 
@@ -192,6 +193,10 @@ class NetBoxScriptViewTestCase(TestCase):
             if any(table in entry['sql'] for table in tables) and 'netbox_scripts_netboxscript' not in entry['sql']
         ]
         self.assertEqual(followups, [])
+
+    def test_related_objects_link_to_their_pages(self):
+        self.assertTrue(NetBoxScriptPanel._attrs['project'].linkify)
+        self.assertTrue(NetBoxScriptStatePanel._attrs['last_seen_revision'].linkify)
 
     def test_the_identifier_is_the_one_every_detail_page_shows(self):
         # generic/object.html centres that row and exposes no block reaching its alignment,
@@ -598,6 +603,9 @@ class ScriptFileTestCase(PluginTestCases.NestedObjectViewTestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual({str(action.label) for action in response.context['actions']}, {'Edit'})
+
+    def test_related_objects_link_to_their_pages(self):
+        self.assertTrue(ScriptFilePanel._attrs['project'].linkify)
 
 
 # Without view permission, the edit form's disabled Project field fails validation.

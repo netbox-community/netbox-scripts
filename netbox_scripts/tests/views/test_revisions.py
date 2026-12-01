@@ -583,3 +583,6 @@ class RevisionPageTrailTestCase(TestCase):
                 ('Revisions', reverse('plugins:netbox_scripts:scriptproject_revisions', kwargs={'pk': project.pk})),
             ],
         )
+
+    def test_related_objects_link_to_their_pages(self):
+        self.assertTrue(ScriptProjectRevisionPanel._attrs['project'].linkify)

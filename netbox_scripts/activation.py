@@ -126,8 +126,10 @@ def deactivate_revision(revision):
         # No count is threaded out here: deactivation has one outcome, every Script
         # retired, which the confirmation page states before it happens.
         synchronize_scripts(project=project, revision=locked, records=[], using=using)
+        locked.snapshot()
         locked.status = RevisionStatusChoices.RETIRED
         locked.save(using=using, update_fields=('status', 'last_updated'))
+        project.snapshot()
         project.active_revision = None
         project.save(using=using, update_fields=('active_revision', 'last_updated'))
 
@@ -210,6 +212,7 @@ def _save_changes(row, values, using):
             changed.append(name)
     if not changed:
         return False
+    row.snapshot()
     for name in changed:
         setattr(row, name, values[name])
     row.save(using=using, update_fields=(*changed, 'last_updated'))

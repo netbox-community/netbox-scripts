@@ -1,12 +1,16 @@
+import uuid
 from datetime import timedelta
 
 from django.core.exceptions import ValidationError
-from django.test import TestCase
+from django.test import RequestFactory, TestCase
 from django.utils import timezone
 
+from core.models import ObjectChange, ObjectType
+from netbox.context_managers import event_tracking
 from netbox_scripts.choices import FileDiscoveryStatusChoices, RevisionStatusChoices
 from netbox_scripts.forms import ScriptProjectScriptFilesForm
 from netbox_scripts.models import ScriptFile, ScriptProject, ScriptProjectRevision
+from users.models import User
 from utilities.exceptions import AbortRequest
 
 
@@ -209,6 +213,29 @@ class ScriptFileSelectionTestCase(TestCase):
     def test_select_script_files_refuses_an_unknown_path_directly(self):
         with self.assertRaises(ValidationError):
             self.project.select_script_files(['nowhere.py'])
+
+    def test_selection_logs_each_changed_declaration_with_its_prior_state(self):
+        deselected = ScriptFile.objects.create(project=self.project, source_path='deploy.py')
+        selected = ScriptFile.objects.create(project=self.project, source_path='tools/audit.py', enabled=False)
+        request = RequestFactory().post('/')
+        request.id = uuid.uuid4()
+        request.user = User.objects.create_user(username='selector')
+
+        with self.assertNoLogs('netbox.models.features', 'WARNING'), event_tracking(request):
+            self.project.select_script_files(['tools/audit.py'])
+
+        self.assertEqual(
+            {
+                script_file.source_path: list(
+                    ObjectChange.objects.filter(
+                        changed_object_type=ObjectType.objects.get_for_model(ScriptFile),
+                        changed_object_id=script_file.pk,
+                    ).values_list('prechange_data__enabled', 'postchange_data__enabled')
+                )
+                for script_file in (deselected, selected)
+            },
+            {'deploy.py': [(True, False)], 'tools/audit.py': [(False, True)]},
+        )
 
     def test_a_nested_script_file_is_accepted(self):
         form = self.form(['tools/audit.py'])

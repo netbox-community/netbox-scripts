@@ -8,11 +8,12 @@ from unittest import mock
 
 from django.core.exceptions import ImproperlyConfigured, ValidationError
 from django.db import connection
-from django.test import TestCase, override_settings
+from django.test import RequestFactory, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
-from core.models import DataFile, DataSource, Job
+from core.models import DataFile, DataSource, Job, ObjectChange, ObjectType
+from netbox.context_managers import event_tracking
 from netbox_scripts import activation
 from netbox_scripts.choices import (
     ActivationPolicyChoices,
@@ -40,6 +41,7 @@ from netbox_scripts.storage import service, store
 from netbox_scripts.storage.exceptions import StorageError
 from netbox_scripts.tests.plugin_testing import IN_MEMORY_STORAGES
 from netbox_scripts.utils import data_source_relative_path
+from users.models import User
 
 from .test_branching import routing
 
@@ -197,6 +199,28 @@ class IngestUploadTestCase(TestCase):
         script_file.refresh_from_db()
         self.assertTrue(script_file.enabled)
         self.assertEqual(ScriptFile.objects.filter(project=self.project).count(), 1)
+
+    def test_re_uploading_a_disabled_path_logs_its_prior_state(self):
+        ingest_upload(self.project, filename='deploy.py', content=SCRIPT)
+        script_file = ScriptFile.objects.get(project=self.project)
+        ScriptFile.objects.filter(pk=script_file.pk).update(
+            enabled=False, discovery_status=FileDiscoveryStatusChoices.DISCOVERED
+        )
+        request = RequestFactory().post('/')
+        request.id = uuid.uuid4()
+        request.user = User.objects.create_user(username='uploader')
+
+        with self.assertNoLogs('netbox.models.features', 'WARNING'), event_tracking(request):
+            ingest_upload(self.project, filename='deploy.py', content=SCRIPT + b'# changed\n')
+
+        self.assertEqual(
+            list(
+                ObjectChange.objects.filter(
+                    changed_object_type=ObjectType.objects.get_for_model(ScriptFile), changed_object_id=script_file.pk
+                ).values_list('prechange_data__enabled', 'postchange_data__enabled')
+            ),
+            [(False, True)],
+        )
 
     def test_identical_content_resolves_to_the_existing_revision(self):
         first = ingest_upload(self.project, filename='deploy.py', content=SCRIPT)

@@ -261,6 +261,7 @@ def declare_script_file(project, path, using, *, user=None):
             validate_script_file_permissions(user, created=(script_file.pk,), using=using)
         elif not script_file.enabled:
             validate_script_file_permissions(user, changed=(script_file.pk,), using=using)
+            script_file.snapshot()
             script_file.enabled = True
             script_file.save(using=using, update_fields=('enabled', 'last_updated'))
             validate_script_file_permissions(user, changed=(script_file.pk,), using=using)

@@ -372,13 +372,16 @@ def _promote(snapshot, revision_pk, using, on_promote, *, automatic=False):
                 project.active_revision_id,
                 project_id=project.pk,
             )
+            previous.snapshot()
             previous.status = RevisionStatusChoices.RETIRED
             previous.save(using=using, update_fields=('status', 'last_updated'))
 
+        locked.snapshot()
         locked.status = RevisionStatusChoices.ACTIVE
         locked.activated = timezone.now()
         locked.save(using=using, update_fields=('status', 'activated', 'last_updated'))
 
+        project.snapshot()
         project.active_revision = locked
         project.save(using=using, update_fields=('active_revision', 'last_updated'))
 

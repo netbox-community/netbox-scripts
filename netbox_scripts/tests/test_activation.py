@@ -2,10 +2,11 @@ import uuid
 from unittest import mock
 
 from django.db import DEFAULT_DB_ALIAS, connection
-from django.test import TestCase
+from django.test import RequestFactory, TestCase
 from django.test.utils import CaptureQueriesContext
 
-from core.models import Job, ObjectType
+from core.models import Job, ObjectChange, ObjectType
+from netbox.context_managers import event_tracking
 from netbox_scripts import activation
 from netbox_scripts.activation import activate_revision, deactivate_revision, synchronize_scripts
 from netbox_scripts.choices import RevisionStatusChoices
@@ -18,6 +19,7 @@ from netbox_scripts.runtime import loader
 from netbox_scripts.storage import service, store
 from netbox_scripts.storage.exceptions import ActivationError, ProjectVanishedError
 from netbox_scripts.tests.storage.test_service import StorageServiceMixin, content
+from users.models import User
 
 DIGEST_A = 'a' * 64
 DIGEST_B = 'b' * 64
@@ -396,6 +398,43 @@ class ActivateRevisionTestCase(ActivationMixin, TestCase):
         self.assertIsNone(self.project.active_revision_id)
         self.assertFalse(NetBoxScript.objects.exists())
 
+    def test_activation_logs_each_update_with_its_prior_state(self):
+        first = self.valid_with([record(), record(class_name='AuditDevices', position=1)], marker=1)
+        activate_revision(first)
+        published = NetBoxScript.objects.get(class_name='DeployDevices')
+        retired = NetBoxScript.objects.get(class_name='AuditDevices')
+        second = self.valid_with([record()], marker=2)
+        request = RequestFactory().post('/')
+        request.id = uuid.uuid4()
+        request.user = User.objects.create_user(username='activator')
+
+        with self.assertNoLogs('netbox.models.features', 'WARNING'), event_tracking(request):
+            activate_revision(second)
+
+        self.assertEqual(
+            {
+                row: list(
+                    ObjectChange.objects.filter(
+                        changed_object_type=ObjectType.objects.get_for_model(obj), changed_object_id=obj.pk
+                    ).values_list(f'prechange_data__{field}', f'postchange_data__{field}')
+                )
+                for row, obj, field in (
+                    ('previous', first, 'status'),
+                    ('activated', second, 'status'),
+                    ('project', self.project, 'active_revision'),
+                    ('published', published, 'last_seen_revision'),
+                    ('retired', retired, 'is_retired'),
+                )
+            },
+            {
+                'previous': [(RevisionStatusChoices.ACTIVE, RevisionStatusChoices.RETIRED)],
+                'activated': [(RevisionStatusChoices.VALID, RevisionStatusChoices.ACTIVE)],
+                'project': [(first.pk, second.pk)],
+                'published': [(first.pk, second.pk)],
+                'retired': [(False, True)],
+            },
+        )
+
 
 class DeactivateRevisionTestCase(ActivationMixin, TestCase):
     def test_a_project_deleted_before_the_lock_reports_the_vanished_project(self):
@@ -413,6 +452,37 @@ class DeactivateRevisionTestCase(ActivationMixin, TestCase):
             self.assertRaises(ProjectVanishedError),
         ):
             deactivate_revision(revision)
+
+    def test_deactivation_logs_each_update_with_its_prior_state(self):
+        revision = self.valid_with([record()])
+        activate_revision(revision)
+        script = NetBoxScript.objects.get()
+        request = RequestFactory().post('/')
+        request.id = uuid.uuid4()
+        request.user = User.objects.create_user(username='deactivator')
+
+        with self.assertNoLogs('netbox.models.features', 'WARNING'), event_tracking(request):
+            deactivate_revision(revision)
+
+        self.assertEqual(
+            {
+                row: list(
+                    ObjectChange.objects.filter(
+                        changed_object_type=ObjectType.objects.get_for_model(obj), changed_object_id=obj.pk
+                    ).values_list(f'prechange_data__{field}', f'postchange_data__{field}')
+                )
+                for row, obj, field in (
+                    ('revision', revision, 'status'),
+                    ('project', self.project, 'active_revision'),
+                    ('script', script, 'is_retired'),
+                )
+            },
+            {
+                'revision': [(RevisionStatusChoices.ACTIVE, RevisionStatusChoices.RETIRED)],
+                'project': [(revision.pk, None)],
+                'script': [(False, True)],
+            },
+        )
 
 
 class PromotionCallbackTestCase(ActivationMixin, TestCase):

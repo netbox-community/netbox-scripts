@@ -41,7 +41,9 @@ run, so check it before use. See
 | `snapshots` | The before and after representations captured by NetBox, when available. |
 
 The user and HTTP request are not included in this stored payload. They reach
-the Script separately through its request context.
+the Script separately through its request context. The Job keeps this context
+without `snapshots`, and does not record the run's `data`. See
+[Recorded inputs](../user-guide/execution.md#recorded-inputs).
 
 ### What is refused, and when
 

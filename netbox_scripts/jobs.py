@@ -610,6 +610,7 @@ class NetBoxScriptJob(JobRunner):
         interval=None,
         notifications=None,
         event=None,
+        input_summary=None,
         immediate=False,
         **kwargs,
     ):
@@ -619,7 +620,8 @@ class NetBoxScriptJob(JobRunner):
         A one-shot run is pinned to the revision its project serves now, and the pinned identity
         is saved on the Job row inside the enqueueing transaction, so the queue can never run a
         task whose record of what it runs is missing. A recurring run is pinned to nothing and
-        resolves the active revision at each occurrence. The script's own recorded metadata
+        resolves the active revision at each occurrence. input_summary is recorded on the row
+        and carried to each recurring successor. The script's own recorded metadata
         supplies the job timeout, and the notification policy unless one is given here. Raises
         ValidationError for a recorded or overridden setting a run cannot be queued with, for a
         disk-backed upload, which cannot travel to a worker, and for a recurrence carrying any
@@ -651,10 +653,8 @@ class NetBoxScriptJob(JobRunner):
             'class_name': script.class_name,
             'commit': bool(commit),
             'event': event,
+            'input_summary': input_summary,
         }
-        # Input values are deliberately absent from the payload. Variables resolve to model
-        # instances and uploaded files, so they are not JSON, and rendering them for the row
-        # would need a policy on values an author may not want recorded.
         job_timeout, policy = script.run_settings(notifications=notifications)
         if job_timeout:
             kwargs.setdefault('job_timeout', job_timeout)
@@ -709,6 +709,8 @@ class NetBoxScriptJob(JobRunner):
             'class_name': kwargs.get('class_name', script.class_name),
             'commit': bool(kwargs.get('commit', script.commit_default)),
             'event': kwargs.get('event'),
+            # Core queues each successor with the finished task's kwargs, which is how the summary reaches it.
+            'input_summary': kwargs.get('input_summary'),
         }
         kwargs.update(payload)
         # Refused before the row exists, not from the commit callback, which would leave a Job nothing will ever run.
@@ -787,13 +789,13 @@ class NetBoxScriptJob(JobRunner):
 
     @staticmethod
     def _row_data(payload):
-        """Return the payload with an Event Rule's object snapshots dropped, for the Job row."""
-        # The task receives payload too, but only the row is readable by anyone holding
-        # core.view_job, and snapshots carry the full before and after of the fired object.
+        """Return the payload for the Job row, with an Event Rule's context cut to its reference."""
+        # The task keeps the whole event, but anyone holding core.view_job reads the row.
         event = payload.get('event')
-        if not event or 'snapshots' not in event:
+        if not event:
             return dict(payload)
-        return {**payload, 'event': {key: value for key, value in event.items() if key != 'snapshots'}}
+        reference = ('event_rule_id', 'event_rule', 'event_type', 'object_type', 'object_id')
+        return {**payload, 'event': {key: value for key, value in event.items() if key in reference}}
 
     def run(
         self,
@@ -823,6 +825,10 @@ class NetBoxScriptJob(JobRunner):
             )
             raise JobFailed()
         revision = self._revision_for(revision_id, script, module_path, class_name)
+        if revision_id is None:
+            # Saved before the import, so a running or failed occurrence names the revision it resolved.
+            self.job.data = {**(self.job.data or {}), 'revision_id': revision.pk, 'revision_digest': revision.digest}
+            self.job.save(update_fields=('data',))
 
         storage_key = str(revision.project.storage_key)
         sanitize = build_error_sanitizer(storage_key, revision.digest)

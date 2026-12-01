@@ -501,6 +501,26 @@ class RunViewTestCase(RunViewTestMixin, TestCase):
         self.assertEqual(job.data['class_name'], 'MakeTag')
         self.assertEqual(job.data['revision_digest'], self.revision.digest)
 
+    def test_a_valid_submission_records_its_input_summary(self):
+        self.grant('view', 'run')
+        self.publish_prefix_selection()
+
+        self.client.post(self.url(), {'prefix': self.viewable.pk, '_commit': 'on'})
+
+        job = Job.objects.get(object_id=self.script.pk)
+        self.assertEqual(
+            job.data['input_summary']['fields'],
+            [
+                {
+                    'name': 'prefix',
+                    'label': 'Prefix',
+                    'state': 'recorded',
+                    'value': {'object_type': 'ipam.prefix', 'id': self.viewable.pk, 'display': '192.0.2.0/24'},
+                },
+                {'name': 'prefixes', 'label': 'Prefixes', 'state': 'recorded', 'value': []},
+            ],
+        )
+
     def test_an_unchecked_commit_box_queues_a_dry_run(self):
         self.grant('view', 'run')
 
@@ -618,8 +638,7 @@ class RunViewTestCase(RunViewTestMixin, TestCase):
         self.assertIsNone(job.data['revision_id'])
 
     def test_the_execution_parameters_never_reach_the_script_as_variables(self):
-        # The Job row deliberately records no input values, so what the view forwarded has to
-        # be observed at the call rather than read back off the row.
+        # Observed at the call, since the row keeps a summary rather than the values.
         self.grant('view', 'run', 'schedule')
         captured = {}
         original = NetBoxScriptJob.enqueue_run

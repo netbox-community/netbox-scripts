@@ -637,6 +637,9 @@ RETURNS_ITS_PAYLOAD = (
 )
 
 
+A_SUMMARY = {'version': 1, 'fields': [{'name': 'label', 'label': 'Label', 'state': 'redacted'}]}
+
+
 class PicklesAtProtocolFiveOnly:
     """An input value only pickle protocol 5 can serialize, which rq uses."""
 
@@ -826,6 +829,29 @@ class EnqueueRunTestCase(RQQueueTestMixin, ScriptJobTestMixin, TestCase):
         job = NetBoxScriptJob.enqueue_run(self.script(), data={}, commit=True, user=self.user)
 
         self.assertIsNone(job.data['event'])
+
+    def test_a_queued_run_records_its_input_summary(self):
+        self.publish({'deploy.py': MAKES_A_TAG})
+
+        with self.captureOnCommitCallbacks(execute=True):
+            job = NetBoxScriptJob.enqueue_run(
+                self.script(), data={}, commit=True, user=self.user, input_summary=A_SUMMARY
+            )
+        job.refresh_from_db()
+
+        self.assertEqual(job.data['input_summary'], A_SUMMARY)
+        self.assertEqual(django_rq.get_queue('default').jobs[0].kwargs['input_summary'], A_SUMMARY)
+
+    def test_a_failed_immediate_run_keeps_its_input_summary(self):
+        self.publish({'deploy.py': RAISES})
+
+        job = NetBoxScriptJob.enqueue_run(
+            self.script(), data={}, commit=True, user=self.user, input_summary=A_SUMMARY, immediate=True
+        )
+        job.refresh_from_db()
+
+        self.assertEqual(job.status, JobStatusChoices.STATUS_FAILED)
+        self.assertEqual(job.data['input_summary'], A_SUMMARY)
 
     def test_an_immediate_run_never_reaches_the_queue(self):
         self.publish({'deploy.py': MAKES_A_TAG})
@@ -1173,7 +1199,7 @@ class ScheduledRunTestCase(RQQueueTestMixin, ScriptJobTestMixin, TestCase):
         )
         return runner
 
-    def schedule_changing_inputs(self):
+    def schedule_changing_inputs(self, input_summary=None):
         """Publish a Script that changes its inputs and queue it to recur, returning the first Job."""
         self.publish({'deploy.py': CHANGES_ITS_INPUTS})
         Tag.objects.create(name='Beta', slug='beta')
@@ -1183,7 +1209,9 @@ class ScheduledRunTestCase(RQQueueTestMixin, ScriptJobTestMixin, TestCase):
             'tags': Tag.objects.filter(slug='beta'),
         }
         with self.captureOnCommitCallbacks(execute=True):
-            job = NetBoxScriptJob.enqueue_run(self.script(), data=data, commit=True, user=self.user, interval=60)
+            job = NetBoxScriptJob.enqueue_run(
+                self.script(), data=data, commit=True, user=self.user, interval=60, input_summary=input_summary
+            )
         return job
 
     def run_queued(self, job):
@@ -1277,6 +1305,24 @@ class ScheduledRunTestCase(RQQueueTestMixin, ScriptJobTestMixin, TestCase):
         with self.assertRaises(JobFailed):
             self.occurrence(job)
 
+    def test_a_recurring_occurrence_records_its_revision_before_importing_it(self):
+        revision = self.publish({'deploy.py': MAKES_A_TAG})
+        job = NetBoxScriptJob.enqueue_run(self.script(), data={}, commit=True, user=self.user, interval=60)
+
+        with self.assertRaises(JobFailed):
+            NetBoxScriptJob(job).run(
+                revision_id=None,
+                revision_digest=None,
+                module_path='deploy',
+                class_name='Vanished',
+                data={},
+                commit=True,
+            )
+        job.refresh_from_db()
+
+        self.assertEqual(job.data['revision_id'], revision.pk)
+        self.assertEqual(job.data['revision_digest'], revision.digest)
+
     def test_the_core_recurring_successor_keeps_its_envelope_and_refreshes_timeout(self):
         self.publish({'deploy.py': MAKES_A_TAG})
         script = self.script()
@@ -1341,6 +1387,26 @@ class ScheduledRunTestCase(RQQueueTestMixin, ScriptJobTestMixin, TestCase):
             successor = Job.objects.filter(object_id=script.pk, object_type=job.object_type).exclude(pk=job.pk).get()
             self.assertEqual(job.notifications, JobNotificationChoices.NOTIFICATION_ON_FAILURE)
             self.assertEqual(successor.notifications, JobNotificationChoices.NOTIFICATION_ON_FAILURE)
+
+    def test_a_successor_of_a_schedule_queued_without_a_summary_records_none(self):
+        self.publish({'deploy.py': MAKES_A_TAG})
+        with patch('core.models.jobs.django_rq.get_queue'):
+            with self.captureOnCommitCallbacks(execute=True):
+                job = NetBoxScriptJob.enqueue_run(self.script(), data={}, commit=True, user=self.user, interval=60)
+            with self.captureOnCommitCallbacks(execute=True):
+                NetBoxScriptJob.handle(
+                    job=job,
+                    revision_id=None,
+                    revision_digest=None,
+                    module_path='deploy',
+                    class_name='MakeTag',
+                    data={},
+                    commit=True,
+                    event=None,
+                )
+        successor = NetBoxScriptJob.get_jobs(self.script()).exclude(pk=job.pk).get()
+
+        self.assertIsNone(successor.data['input_summary'])
 
     def test_the_core_recurring_successor_is_declined_when_the_recorded_settings_went_bad(self):
         self.publish({'deploy.py': MAKES_A_TAG})
@@ -1439,6 +1505,14 @@ class ScheduledRunTestCase(RQQueueTestMixin, ScriptJobTestMixin, TestCase):
         job = self.run_queued(job)
 
         self.assertEqual(job.data['output'], 'red, green / Alpha! / Beta?')
+
+    def test_each_occurrence_records_the_summary_its_schedule_was_queued_with(self):
+        job = self.schedule_changing_inputs(input_summary=A_SUMMARY)
+        for _occurrence in range(2):
+            job = self.run_queued(job)
+            self.assertEqual(job.data['input_summary'], A_SUMMARY)
+            job = NetBoxScriptJob.get_jobs(self.script()).get(status=JobStatusChoices.STATUS_SCHEDULED)
+            self.assertEqual(job.data['input_summary'], A_SUMMARY)
 
     def test_an_input_only_protocol_five_pickles_still_reaches_the_run(self):
         self.publish({'deploy.py': RETURNS_ITS_PAYLOAD})

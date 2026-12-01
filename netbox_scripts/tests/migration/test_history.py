@@ -376,6 +376,24 @@ class RecreateSchedulesTestCase(LegacyJobMixin, TestCase):
         self.assertFalse(task.kwargs['commit'])
         self.assertEqual(task.timeout, 600)
 
+    def test_a_recreated_schedule_records_the_summary_of_its_input(self):
+        self.legacy_schedule(script=self.variable_script, data={'site': self.site}, scheduled=self.future())
+        self.cross_over()
+
+        references.recreate_schedules(self.migration)
+
+        self.assertEqual(
+            self.new_jobs().get().data['input_summary']['fields'],
+            [
+                {
+                    'name': 'site',
+                    'label': 'Site',
+                    'state': 'recorded',
+                    'value': {'object_type': 'dcim.site', 'id': self.site.pk, 'display': 'HQ'},
+                },
+            ],
+        )
+
     def test_decimal_and_ip_input_comes_back_as_the_run_was_queued_with_it(self):
         module = self.legacy_synced_module('automation/allocate.py', TYPED_SCRIPT)
         data = {

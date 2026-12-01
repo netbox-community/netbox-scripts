@@ -1,3 +1,5 @@
+import json
+
 import django_rq
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.test import TestCase
@@ -108,6 +110,39 @@ class RunNetBoxScriptActionTestCase(ScriptJobTestMixin, TestCase):
         self.assertNotIn('snapshots', job.data['event'])
         self.assertEqual(job.data['event']['event_type'], OBJECT_CREATED)
 
+    def test_only_the_event_reference_reaches_the_job_row(self):
+        event = {
+            'event_rule_id': self.rule.pk,
+            'event_rule': str(self.rule),
+            'event_type': OBJECT_CREATED,
+            'object_type': 'dcim.device',
+            'object_id': 7,
+            'snapshots': {'prechange': None, 'postchange': {'name': 'device-1'}},
+            'data': {'name': 'device-1'},
+        }
+
+        job = self.run_job(self.netbox_script, event=event)
+        job.refresh_from_db()
+
+        self.assertEqual(
+            job.data['event'],
+            {
+                'event_rule_id': self.rule.pk,
+                'event_rule': str(self.rule),
+                'event_type': OBJECT_CREATED,
+                'object_type': 'dcim.device',
+                'object_id': 7,
+            },
+        )
+
+    def test_an_event_rule_run_records_no_input_summary(self):
+        self.fire(action_data={'label': 'from-the-rule'})
+
+        job = self.runs().get()
+        self.assertIsNone(job.data['input_summary'])
+        self.assertNotIn('from-the-rule', json.dumps(job.data))
+        self.assertNotIn('device-1', json.dumps(job.data))
+
     def test_a_disabled_script_is_reported_rather_than_queued(self):
         self.netbox_script.enabled = False
         self.netbox_script.save()
@@ -187,8 +222,7 @@ class RunNetBoxScriptActionTestCase(ScriptJobTestMixin, TestCase):
 class ActionInputTestCase(RQQueueTestMixin, ScriptJobTestMixin, TestCase):
     """That the rule's action_data reaches the script as its input, verbatim."""
 
-    # enqueue_run keeps input off the Job row on purpose, because a variable resolves to a model
-    # instance or an uploaded file. So the queued task is the only place it can be read.
+    # An Event Rule's input never reaches the Job row, so the queued task is the only place to read it.
 
     def setUp(self):
         super().setUp()

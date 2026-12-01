@@ -166,12 +166,50 @@ its Project prevents execution because the worker checks `enabled` when it start
 ### Recurring runs
 
 Each recurring occurrence resolves the Project's active revision and records
-which revision it used. A schedule therefore follows source updates rather than
-remaining tied to the revision active when the schedule was created.
+which revision it used before importing it, so a failed import still names it.
+A schedule therefore follows source updates rather than remaining tied to the
+revision active when the schedule was created.
 
 An occurrence fails if the Project has no active revision. It does not fall back
 to the last source it ran. Reactivating a revision allows the next occurrence
 to run without recreating the schedule.
+
+## Recorded inputs
+
+Each Job keeps a summary of the run's inputs under `input_summary` in its data,
+so its history shows what the run was asked to do after the queued task is gone:
+
+```json
+{"version": 1, "fields": [
+  {"name": "site", "label": "Site", "state": "recorded",
+   "value": {"object_type": "dcim.site", "id": 3, "display": "DC 1"}},
+  {"name": "token", "label": "Token", "state": "redacted"}
+]}
+```
+
+| State | Meaning |
+|---|---|
+| `recorded` | The value is kept in its summary form. |
+| `redacted` | The value is withheld, by the Script's author or by the type's default. |
+| `omitted` | The summary has no form for the value, or the variable's type is not recorded by default. |
+
+The Script's author decides what is kept. See
+[Recorded inputs](authoring.md#recorded-inputs). Recorded text, decimal numbers,
+choice labels and the names of objects and files are cut to 255 characters and
+a selection to its first 100 items. A cut entry is marked `truncated`, and a cut
+selection keeps its full `count`. Text the database cannot store is omitted.
+
+Anyone who can view the Job can read the summary, including the recorded object
+names, on the Job page and through `/api/core/jobs/`. NetBox also sends a Job's
+data as the payload of Event Rules for **Job started** and **Job completed** on
+Scripts, so those rules and their webhooks receive the summary too.
+
+The summary is captured when the run is queued. Each occurrence of a recurring
+run records the summary its schedule was queued with, even when a run changes
+its inputs. An Event Rule run has no summary. Its Job keeps the rule, the event
+type and the object the event concerns under `event`, never the run's data or
+the event's snapshots. Runs queued by an earlier version of the plugin, and
+later occurrences of their schedules, have no summary.
 
 ## Run through the REST API
 
@@ -333,4 +371,3 @@ revision digest to identify the source that ran.
 | Gap | Notes |
 |---|---|
 | Declared pip requirements | A Script's declared external dependencies are not checked before execution. |
-| Recorded input values | The Job records the Script, revision and result, but not the submitted values. |

@@ -44,6 +44,12 @@ again.
 also needs NetBox's `core.view_job`, and one that reads revisions needs
 `netbox_scripts.view_scriptprojectrevision`.
 
+The Jobs queued by `reconcile/` and `validate/`, including any validation
+Job queued during reconciliation, have no associated user. If
+`core.view_job` access is limited to the token user's own Jobs, such as
+with `{"user": "$user"}`, polling these Jobs returns `404`. The user's
+permissions must also cover these Jobs.
+
 **Revision history.** The Project's `view` permission lets you see its active
 revision on the Project page. Browsing the **Revisions** and **Revision Files**
 tabs, or opening a revision's page, its **Files** tab or a file's

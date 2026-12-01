@@ -136,6 +136,18 @@ class ExistingProjectStagingTestCase(LegacySourceMixin, TestCase):
             activation_policy=policy,
         )
 
+    def assert_staging_blocked(self, project, finding):
+        """Run the staging Job and check that the finding blocked it before it opened a run or staged anything."""
+        job = MigrationStagingJob.enqueue(immediate=True)
+
+        job.refresh_from_db()
+        self.assertEqual(job.status, JobStatusChoices.STATUS_FAILED)
+        self.assertIn(finding, ' '.join(entry['message'] for entry in job.log_entries))
+        self.assertEqual(list(ScriptProject.objects.values_list('pk', flat=True)), [project.pk])
+        self.assertFalse(ScriptFile.objects.exists())
+        self.assertFalse(ScriptProjectRevision.objects.exists())
+        self.assertFalse(MigrationRun.objects.exists())
+
     def test_a_path_overlapping_an_existing_project_is_reported_not_raised(self):
         # The model refuses the pair, and the pass has to survive to stage its other Projects.
         self.existing('automation/deploy', ActivationPolicyChoices.MANUAL)
@@ -186,11 +198,42 @@ class ExistingProjectStagingTestCase(LegacySourceMixin, TestCase):
             {'top.py', 'automation/deploy.py'},
         )
 
-    def test_the_job_reports_a_refusal_and_still_stages_the_rest(self):
-        # Reachable only when the Project appears after the inventory, so the gate is stubbed out.
-        self.existing('automation/deploy', ActivationPolicyChoices.MANUAL)
+    def test_an_overlapping_project_blocks_the_whole_pass(self):
+        project = self.existing('automation/deploy', ActivationPolicyChoices.MANUAL)
 
-        with mock.patch.object(plan, '_existing_project_findings', return_value=[]):
+        self.assert_staging_blocked(project, 'which overlaps automation, the path this migration proposes')
+
+    def test_a_reused_project_on_an_automatic_policy_blocks_the_whole_pass(self):
+        project = self.existing('automation', ActivationPolicyChoices.AUTOMATIC_IF_VALID)
+
+        self.assert_staging_blocked(project, 'already holds what project')
+
+    def test_a_staged_upload_turned_automatic_blocks_a_second_pass(self):
+        self.stage_all()
+        uploaded = self.project_for(ProjectSourceTypeChoices.UPLOAD)
+        ScriptProject.objects.filter(pk=uploaded.pk).update(
+            activation_policy=ActivationPolicyChoices.AUTOMATIC_IF_VALID
+        )
+
+        with mock.patch.object(staging, 'stage', wraps=staging.stage) as stage:
+            job = MigrationStagingJob.enqueue(immediate=True)
+
+        job.refresh_from_db()
+        self.assertEqual(job.status, JobStatusChoices.STATUS_FAILED)
+        messages = ' '.join(entry['message'] for entry in job.log_entries)
+        self.assertIn(f'already holds what project "{uploaded.key}"', messages)
+        self.assertFalse(MigrationRun.objects.exists())
+        stage.assert_not_called()
+
+    def test_the_job_reports_a_refusal_and_still_stages_the_rest(self):
+        # The Project appears after the gate passed, as a concurrent edit would, so only stage() can refuse it.
+        real = staging.stage
+
+        def stage_with_conflict(proposed, modules):
+            self.existing('automation/deploy', ActivationPolicyChoices.MANUAL)
+            return real(proposed, modules)
+
+        with mock.patch.object(staging, 'stage', stage_with_conflict):
             job = MigrationStagingJob.enqueue(immediate=True)
 
         job.refresh_from_db()

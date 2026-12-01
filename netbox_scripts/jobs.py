@@ -1037,7 +1037,7 @@ class MigrationStagingJob(JobRunner):
         modules = source.legacy_modules()
         # The report is the gate. Its reference sweep is the inventory's business, not staging's,
         # which is why the modules are supplied rather than read a second time.
-        report = plan.build_report(modules=modules)
+        report = plan.build_report(modules=modules, check_existing_projects=True)
         if report['status'] == plan.BLOCKING:
             for finding in report['findings']:
                 if finding['level'] == plan.BLOCKING:

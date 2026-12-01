@@ -42,7 +42,7 @@ from .runtime.introspection import describe_script
 from .runtime.loader import import_script_file, revision_import_session, unload_revision
 from .runtime.naming import PRIVATE_ROOT, project_module_name, revision_module_name
 from .storage import config
-from .storage.exceptions import ActivationError, RevisionCorruptError, SourcePolicyError, StorageError
+from .storage.exceptions import ActivationError, RevisionCorruptError, SourcePolicyError, StorageError, UnsafePathError
 from .storage.manifest import validate_manifest
 from .storage.script_files import validate_script_file_snapshot
 from .storage.service import require_default_database
@@ -276,16 +276,22 @@ def build_error_sanitizer(storage_key, digest):
     """
     Return a callable that strips one revision's runtime identities out of text.
 
-    Module references rewrite project-relative, and the namespace, storage key, digest,
-    and cache paths reduce to fixed placeholders, so nothing persisted to validation
-    errors or a job log identifies storage or runtime internals.
+    Module references are rewritten relative to the project, and runtime and storage
+    identities are replaced with placeholders. Cache path and standalone digest
+    redaction are skipped if a safe cache path cannot be derived.
     """
     revision_prefix = revision_module_name(storage_key, digest)
     project_name = project_module_name(storage_key)
-    cache_dir = str(local_revision_dir(storage_key, digest))
+    try:
+        cache_dir = str(local_revision_dir(storage_key, digest))
+    except UnsafePathError:
+        # Replacing a malformed digest could alter unrelated message content.
+        cache_replacements = digest_replacements = ()
+    else:
+        cache_replacements = ((f'{cache_dir}/', ''), (cache_dir, '<revision>'))
+        digest_replacements = ((digest, '<digest>'),)
     replacements = (
-        (f'{cache_dir}/', ''),
-        (cache_dir, '<revision>'),
+        *cache_replacements,
         (f'{revision_prefix}.', ''),
         (revision_prefix, '<revision>'),
         (f'{project_name}.', ''),
@@ -293,7 +299,7 @@ def build_error_sanitizer(storage_key, digest):
         (PRIVATE_ROOT, '<runtime>'),
         (str(storage_key), '<storage>'),
         (uuid.UUID(str(storage_key)).hex, '<storage>'),
-        (digest, '<digest>'),
+        *digest_replacements,
     )
 
     def sanitize(text):

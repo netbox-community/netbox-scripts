@@ -210,7 +210,7 @@ Storage, validation and activation are separate stages:
 | (new) | `invalid` | Content was rejected before anything was stored |
 | `materialized` | `validating` | Validation claimed the revision |
 | `validating` | `valid` or `invalid` | Validation reached a verdict |
-| `validating` | `materialized` | An environment failure released the claim for retry |
+| `validating` | `materialized` | An environment failure or a timeout released the claim for retry |
 | `validating` | `validating` | A newer validation reclaimed an expired lease |
 | `valid` or `retired` | `active` | The revision was activated |
 | `active` | `retired` | Another revision was activated, or this revision was deactivated |
@@ -232,7 +232,7 @@ verification.
 Validation claims a revision by setting `validating` and recording the owning
 Job and claim time. An expired lease can be reclaimed by a newer validation Job,
 regardless of the old Job's status. This handles workers that disappear without
-updating their Job row. The configured Job timeout is shorter than the lease.
+updating their Job row. The validation Job's timeout is shorter than the lease.
 
 Lease expiry permits a new claim. It does not itself submit another validation
 Job. Once the lease has expired, a [validation request](scriptproject.md#api)

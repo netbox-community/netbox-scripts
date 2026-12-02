@@ -114,7 +114,7 @@ while a form is prepared or source is validated.
 
 Validation imports every Script File in the revision's snapshot and runs
 discovery. It takes a `materialized` revision to `valid` or `invalid`, unless
-an environment failure prevents a verdict.
+an environment failure or a timeout prevents a verdict.
 
 **Content errors produce an `invalid` verdict.** These include syntax errors,
 missing revision modules, exceptions raised by Project code during import,
@@ -164,6 +164,13 @@ A validation Job that reaches its timeout before its verdict shows a fixed
 timeout message. The server log keeps the original timeout and its full
 traceback, which can name server paths, under the
 `netbox.plugins.netbox_scripts.jobs` logger.
+
+Each validation Job has a fixed timeout of 10 minutes for the entire Job,
+not for each Script File or Script. Slow module imports, Script construction
+or form building can exhaust this limit before validation reaches a verdict.
+Keep these operations lightweight and defer operational work to `run()`,
+as described under
+[Import-safe module-level code](#import-safe-module-level-code).
 
 **An `invalid` verdict does not clear when the host changes.** Identical source
 and Script File selection reuse the revision and its existing verdict.

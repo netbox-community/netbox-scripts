@@ -44,9 +44,11 @@ Context: see NetBoxScriptResultView.
   {{ object }}
 {% endblock title %}
 {% block subtitle %}
-  <div class="text-secondary">
-    {% blocktrans with digest=job.data.revision_digest|slice:":12" %}Revision {{ digest }}{% endblocktrans %}
-  </div>
+  {% if job.data.revision_digest %}
+    <div class="text-secondary">
+      {% blocktrans with digest=job.data.revision_digest|slice:":12" %}Revision {{ digest }}{% endblocktrans %}
+    </div>
+  {% endif %}
 {% endblock subtitle %}
 {% block content %}
   {% include "netbox_scripts/inc/netboxscript_result_body.html" %}

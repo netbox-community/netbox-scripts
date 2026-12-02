@@ -796,6 +796,37 @@ class ResultViewTestCase(RunViewTestMixin, TestCase):
         self.assertIn(f'href="{self.script.get_absolute_url()}"', content)
         self.assertIn('nav-link active', content)
 
+    def test_the_page_names_the_recorded_revision(self):
+        self.grant('view', 'run')
+        self.grant('view', model=Job)
+        job = self.finished_job()
+        # Activate a newer revision, so the page must name the one the Job recorded.
+        self.publish(TAKES_A_NAME + b'\n')
+
+        response = self.client.get(self.url('result', job_pk=job.pk))
+
+        self.assertContains(response, f'Revision {self.revision.digest[:12]}')
+        self.assertNotContains(response, self.revision.digest)
+
+    def test_the_page_omits_the_revision_subtitle_without_a_digest(self):
+        self.grant('view', 'run')
+        self.grant('view', model=Job)
+        recurring = NetBoxScriptJob.enqueue_run(self.script, data={}, commit=True, user=self.user, interval=60)
+        # Migrated Jobs may have the built-in runner's data or no data at all.
+        repointed = self.finished_job()
+        repointed.data = {'log': [], 'output': '', 'tests': {}}
+        repointed.save(update_fields=['data'])
+        unloaded = self.finished_job()
+        unloaded.data = None
+        unloaded.save(update_fields=['data'])
+
+        for case, job in (('recurring', recurring), ('repointed', repointed), ('unloaded', unloaded)):
+            with self.subTest(case=case):
+                response = self.client.get(self.url('result', job_pk=job.pk))
+
+                self.assertHttpStatus(response, 200)
+                self.assertNotRegex(response.content.decode(), r'\bRevision\b')
+
     def test_a_job_belonging_to_another_script_is_not_found(self):
         self.grant('view', 'run')
         self.grant('view', model=Job)

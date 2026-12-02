@@ -104,6 +104,12 @@ manifest rejection can return an `invalid` revision without a source digest.
 Import failures or source that publishes no Script can become `invalid` during
 later validation. The revision's result determines whether it is usable.
 
+If the upload cannot be stored, the endpoint returns HTTP 400 with
+`{"detail": "The upload could not be stored."}` instead of a revision record.
+Check the server log for the underlying error. Once the storage problem is
+resolved, upload the file again with `-F confirm_replace=true`, since a failed
+upload can leave its path declared.
+
 This action requires `change` permission on the Project and `add` permission on
 Script Files, like the **Add Script** page. Project `add` permission does not
 authorize uploads to an existing Project.
@@ -114,9 +120,8 @@ is no longer `staging`, `materialized` or `validating`. Give the poll a
 timeout, and stop the deployment when it expires.
 
 A `valid` or `retired` revision can be activated, an `active` one is already
-serving, and an `invalid` one lists its problems in `validation_errors`. A
-`storage_failed` one was not stored, so upload the file again with
-`-F confirm_replace=true`. Under the Manual policy, activate it:
+serving, and an `invalid` one lists its problems in `validation_errors`.
+Under the Manual policy, activate it:
 
 ```bash
 curl -sS -X POST \

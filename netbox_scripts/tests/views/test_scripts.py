@@ -1,5 +1,6 @@
 import csv
 import io
+import uuid
 from types import SimpleNamespace
 from unittest import mock
 
@@ -12,7 +13,7 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import NoReverseMatch, reverse
 from django.utils.html import escape
 
-from core.models import ObjectChange, ObjectType
+from core.models import Job, ObjectChange, ObjectType
 from core.tables import ObjectChangeTable
 from extras.models import TableConfig
 from netbox_scripts.models import NetBoxScript, ScriptFile, ScriptProject
@@ -23,6 +24,7 @@ from netbox_scripts.tests.plugin_testing import (
     ObjectPermissionTestMixin,
     PluginTestCases,
     create_scripts_out_of_default_order,
+    recorded_inputs,
     refresh_count,
 )
 from users.models import ObjectPermission, UserConfig
@@ -521,6 +523,47 @@ class NetBoxScriptViewTestCase(TestCase):
         for view in ('table', 'grouped'):
             with self.subTest(view=view, change=True):
                 self.assertIn(edit_url, self.list_page(view=view).content.decode())
+
+    def test_the_jobs_tables_can_show_recorded_inputs(self):
+        self.add_permissions('core.view_job')
+        Job.objects.create(
+            name='Run Script',
+            job_id=uuid.uuid4(),
+            object_type=ObjectType.objects.get_for_model(NetBoxScript),
+            object_id=self.script.pk,
+            data={'input_summary': recorded_inputs('DC 1')},
+        )
+        jobs_tab = f'{self.script.get_absolute_url()}jobs/'
+
+        table = self.client.get(jobs_tab).context['table']
+        self.assertIn('script_inputs', dict(table.available_columns))
+        self.assertNotIn('script_inputs', dict(table.selected_columns))
+
+        self.user.config.set('tables.JobTable.columns', ['id', 'name', 'script_inputs'], commit=True)
+        for case, url, headers in (
+            ('jobs-tab', jobs_tab, {}),
+            ('jobs-list', reverse('core:job_list'), {}),
+            ('jobs-list-htmx', reverse('core:job_list'), {'hx-request': 'true'}),
+        ):
+            with self.subTest(case=case):
+                response = self.client.get(url, headers=headers)
+
+                self.assertIn(('script_inputs', 'Script Inputs'), response.context['table'].selected_columns)
+                self.assertContains(response, 'Site: DC 1 (dcim.site:3)')
+
+    def test_only_the_jobs_tab_offers_its_table_configuration(self):
+        self.add_permissions('core.view_job', 'core.view_objectchange')
+        url = self.script.get_absolute_url()
+
+        jobs_tab = self.client.get(f'{url}jobs/')
+        self.assertTemplateUsed(jobs_tab, 'helpers/table_config_form.html')
+        self.assertContains(jobs_tab, 'Configure Table')
+        for case, page in (('detail', url), ('changelog', f'{url}changelog/')):
+            with self.subTest(case=case):
+                response = self.client.get(page)
+
+                self.assertTemplateNotUsed(response, 'helpers/table_config_form.html')
+                self.assertNotContains(response, 'Configure Table')
 
 
 class ScriptFileTestCase(PluginTestCases.NestedObjectViewTestCase):

@@ -70,6 +70,7 @@ netbox_scripts/
   ui/panels.py            Detail-view panels
   ui/actions.py           Panel header actions
   templates/              Model pages, action buttons and confirmations
+  template_content.py     Template extensions on NetBox pages
   urls.py                 Registered model routes and migration routes
   navigation.py           Plugin menu
   preferences.py          Scripts list view preference

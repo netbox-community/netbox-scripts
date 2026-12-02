@@ -4,6 +4,7 @@ from unittest.mock import Mock, patch
 
 from django import forms
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.template.defaultfilters import filesizeformat
 from django.test import TestCase
 from django.utils.choices import flatten_choices
 from django.utils.functional import lazy
@@ -12,7 +13,7 @@ from django.utils.translation import gettext_lazy
 from core.models import Job
 from extras.models import Tag
 from netbox_scripts.constants import MAX_INPUT_SUMMARY_ITEMS, MAX_INPUT_SUMMARY_LENGTH
-from netbox_scripts.inputs import summarize_inputs
+from netbox_scripts.inputs import format_input_summary, summarize_inputs
 from netbox_scripts.scripts import (
     BooleanVar,
     ChoiceVar,
@@ -486,3 +487,116 @@ class InputSummaryTestCase(TestCase):
             summary['fields'][0]['value'],
             [{'value': '1', 'label': 'Choice 1'}, {'value': '2', 'label': 'Choice 2'}],
         )
+
+    def test_a_recorded_summary_reads_as_labelled_text(self):
+        alpha, beta = self.alpha.pk, self.beta.pk
+
+        rows = format_input_summary(self.every_type())['rows']
+
+        self.assertEqual(
+            [(row['label'], row['text']) for row in rows],
+            [
+                ('Count', '0'),
+                ('Spare', 'None'),
+                ('Ratio', '0.50'),
+                ('Enabled', 'No'),
+                ('Day', '2026-11-26'),
+                ('Start', '2026-11-26T10:30:00+00:00'),
+                ('Host', '192.0.2.1'),
+                ('Interface', '192.0.2.1/24'),
+                ('Network', '192.0.2.0/24'),
+                ('Protocol', 'SSH'),
+                ('Fallback', 'None'),
+                ('Region', 'Frankfurt'),
+                ('Level', 'High'),
+                ('Lazy field', 'Lazy choice'),
+                ('Allowed', 'SSH, Telnet'),
+                ('Tag', f'Alpha (extras.tag:{alpha})'),
+                ('Tags', f'Alpha (extras.tag:{alpha}), Beta (extras.tag:{beta})'),
+                ('Nullable', f'None, Alpha (extras.tag:{alpha})'),
+                ('Inventory', f'devices.csv ({filesizeformat(13)})'),
+                ('Token', 'Redacted'),
+            ],
+        )
+
+    def test_redacted_and_omitted_entries_show_only_their_state(self):
+        summary = {
+            'version': 1,
+            'fields': [
+                {'name': 'token', 'label': 'Token', 'state': 'redacted', 'value': 's3cret'},
+                {'name': 'shape', 'label': '', 'state': 'omitted', 'value': 'square'},
+            ],
+        }
+
+        rows = format_input_summary(summary)['rows']
+
+        self.assertEqual(
+            [(row['label'], row['recorded'], row['text'], row['muted']) for row in rows],
+            [('Token', False, 'Redacted', True), ('shape', False, 'Omitted', True)],
+        )
+
+    def test_an_empty_value_reads_as_none(self):
+        values = (None, '', [], 0, False)
+        summary = {
+            'version': 1,
+            'fields': [{'name': 'value', 'label': 'Value', 'state': 'recorded', 'value': value} for value in values],
+        }
+
+        rows = format_input_summary(summary)['rows']
+
+        self.assertEqual(
+            [(row['text'], row['muted'], row['recorded']) for row in rows],
+            [('None', True, True), ('None', True, True), ('None', True, True), ('0', False, True), ('No', False, True)],
+        )
+
+    def test_a_truncated_entry_says_so(self):
+        summary = {
+            'version': 1,
+            'fields': [
+                {'name': 'note', 'label': 'Note', 'state': 'recorded', 'value': 'Cut', 'truncated': True},
+                {
+                    'name': 'tags',
+                    'label': 'Tags',
+                    'state': 'recorded',
+                    'value': ['a', 'b'],
+                    'truncated': True,
+                    'count': 250,
+                },
+                {'name': 'site', 'label': 'Site', 'state': 'recorded', 'value': 'Whole'},
+            ],
+        }
+
+        rows = format_input_summary(summary)['rows']
+
+        self.assertEqual(
+            [row['note'] for row in rows],
+            ['Truncated when the run was queued.', 'The first 2 of 250 items.', ''],
+        )
+
+    def test_a_summary_it_cannot_show_says_why(self):
+        unreadable = 'These inputs were recorded in a format this version cannot show.'
+        for case, summary, message in (
+            ('missing', None, 'Inputs were not recorded for this run.'),
+            ('empty', {'version': 1, 'fields': []}, 'This run had no inputs.'),
+            ('newer', {'version': 2, 'fields': []}, unreadable),
+            ('not-a-mapping', [], unreadable),
+            ('fields-not-a-list', {'version': 1, 'fields': 'site'}, unreadable),
+            ('entry-not-a-mapping', {'version': 1, 'fields': [None]}, unreadable),
+        ):
+            with self.subTest(case=case):
+                self.assertEqual(format_input_summary(summary), {'message': message, 'rows': []})
+
+    def test_an_unknown_value_reads_as_its_text(self):
+        for case, value in (
+            ('float', 1.5),
+            ('unknown-mapping', {'shape': 'square'}),
+            ('vast-size', {'name': 'devices.csv', 'size': 10**400}),
+            ('infinite-size', {'name': 'devices.csv', 'size': float('inf')}),
+        ):
+            with self.subTest(case=case):
+                summary = {
+                    'version': 1,
+                    'fields': [{'name': 'value', 'label': 'Value', 'state': 'recorded', 'value': value}],
+                }
+
+                self.assertEqual(format_input_summary(summary)['rows'][0]['text'], str(value))

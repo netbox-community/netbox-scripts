@@ -25,6 +25,7 @@ from netbox_scripts.tests.plugin_testing import (
     ObjectPermissionTestMixin,
     discard_tree,
     purge_namespace,
+    recorded_inputs,
 )
 from netbox_scripts.tests.test_validation import IO_REASON, STORAGE_REASON
 from netbox_scripts.validation import validate_revision
@@ -929,6 +930,62 @@ class ResultViewTestCase(RunViewTestMixin, TestCase):
         self.assertIn('data-bs-target="#NetBoxScriptLogTable_config"', content)
         # The poll test's assertTemplateNotUsed relies on this name.
         self.assertTemplateUsed(response, 'helpers/table_config_form.html')
+
+    def test_the_result_page_shows_the_recorded_inputs(self):
+        self.grant('view', 'run')
+        self.grant('view', model=Job)
+        job = self.finished_job(input_summary=recorded_inputs('DC 1'))
+        for status in (
+            JobStatusChoices.STATUS_SCHEDULED,
+            JobStatusChoices.STATUS_PENDING,
+            JobStatusChoices.STATUS_RUNNING,
+            JobStatusChoices.STATUS_COMPLETED,
+        ):
+            job.status = status
+            job.save()
+            for case, headers in (('page', {}), ('poll', {'hx-request': 'true'})):
+                with self.subTest(status=status, case=case):
+                    response = self.client.get(self.url('result', job_pk=job.pk), headers=headers)
+
+                    self.assertTemplateUsed(response, 'netbox_scripts/inc/run_inputs.html')
+                    self.assertContains(response, 'DC 1 (dcim.site:3)')
+                    self.assertContains(response, 'Redacted')
+
+    def test_a_run_without_recorded_inputs_says_so(self):
+        self.grant('view', 'run')
+        self.grant('view', model=Job)
+        job = self.finished_job()
+
+        response = self.client.get(self.url('result', job_pk=job.pk))
+
+        self.assertContains(response, 'Inputs were not recorded for this run.')
+
+    def test_recorded_text_is_escaped_on_the_result_page(self):
+        self.grant('view', 'run')
+        self.grant('view', model=Job)
+        job = self.finished_job(input_summary=recorded_inputs('<b>DC 1</b>'))
+
+        response = self.client.get(self.url('result', job_pk=job.pk))
+
+        self.assertContains(response, escape('<b>DC 1</b>'))
+        self.assertNotContains(response, '<b>DC 1</b>')
+
+    def test_a_truncated_input_says_so(self):
+        self.grant('view', 'run')
+        self.grant('view', model=Job)
+        tags = {
+            'name': 'tags',
+            'label': 'Tags',
+            'state': 'recorded',
+            'value': ['a', 'b'],
+            'truncated': True,
+            'count': 250,
+        }
+        job = self.finished_job(input_summary={'version': 1, 'fields': [tags]})
+
+        response = self.client.get(self.url('result', job_pk=job.pk))
+
+        self.assertContains(response, 'The first 2 of 250 items.')
 
 
 class RunEndToEndTestCase(RunViewTestMixin, TestCase):

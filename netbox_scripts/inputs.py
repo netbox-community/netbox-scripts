@@ -7,7 +7,9 @@ import netaddr
 from django import forms
 from django.core.files.uploadedfile import UploadedFile
 from django.db import models
+from django.template.defaultfilters import filesizeformat
 from django.utils.choices import flatten_choices
+from django.utils.translation import gettext as _
 
 from .constants import MAX_INPUT_SUMMARY_ITEMS, MAX_INPUT_SUMMARY_LENGTH
 from .scripts.forms import ScriptForm
@@ -27,7 +29,7 @@ from .scripts.variables import (
     ObjectVar,
 )
 
-__all__ = ('summarize_inputs',)
+__all__ = ('format_input_summary', 'summarize_inputs')
 
 # Recorded by default unless rendered as a password input. Text and custom types are not.
 RECORDED_VARIABLES = (
@@ -47,6 +49,38 @@ RECORDED_VARIABLES = (
 )
 
 _UNSUPPORTED = object()
+
+
+def format_input_summary(summary):
+    """Return the rows and message that show a recorded input summary."""
+    if summary is None:
+        return {'message': _('Inputs were not recorded for this run.'), 'rows': []}
+    fields = summary.get('fields') if isinstance(summary, dict) and summary.get('version') == 1 else None
+    if not isinstance(fields, list) or not all(isinstance(field, dict) for field in fields):
+        return {'message': _('These inputs were recorded in a format this version cannot show.'), 'rows': []}
+    if not fields:
+        return {'message': _('This run had no inputs.'), 'rows': []}
+    rows = []
+    for field in fields:
+        label = str(field.get('label') or field.get('name') or '')
+        state = field.get('state')
+        if state != 'recorded':
+            text = _('Redacted') if state == 'redacted' else _('Omitted')
+            rows.append({'label': label, 'recorded': False, 'text': text, 'muted': True, 'note': ''})
+            continue
+        value = field.get('value')
+        note = ''
+        if field.get('truncated'):
+            count = field.get('count')
+            note = (
+                _('The first {shown} of {count} items.').format(shown=len(value), count=count)
+                if isinstance(count, int) and isinstance(value, list)
+                else _('Truncated when the run was queued.')
+            )
+        rows.append(
+            {'label': label, 'recorded': True, 'text': _as_text(value), 'muted': value in (None, '', []), 'note': note}
+        )
+    return {'message': '', 'rows': rows}
 
 
 def summarize_inputs(instance, form):
@@ -89,6 +123,27 @@ def summarize_inputs(instance, form):
         elif any(cut for _item, cut in items):
             entry['truncated'] = True
     return {'version': 1, 'fields': fields}
+
+
+def _as_text(value):
+    """Return one recorded value as text."""
+    if value in (None, '', []):
+        return _('None')
+    if isinstance(value, bool):
+        return _('Yes') if value else _('No')
+    if isinstance(value, int | str):
+        return str(value)
+    if isinstance(value, list):
+        return ', '.join(_as_text(item) for item in value)
+    if isinstance(value, dict):
+        if {'object_type', 'id', 'display'} <= value.keys():
+            return f'{value["display"]} ({value["object_type"]}:{value["id"]})'
+        if {'value', 'label'} <= value.keys():
+            return str(value['label'])
+        # filesizeformat raises OverflowError on an infinite or vast size.
+        if {'name', 'size'} <= value.keys() and type(value['size']) is int and 0 <= value['size'] < 1 << 63:
+            return f'{value["name"]} ({filesizeformat(value["size"])})'
+    return str(value)
 
 
 def _represent(value, field, labels):

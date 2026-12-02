@@ -8,6 +8,7 @@ from django.db import transaction
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from django.utils.translation import gettext_lazy as _
+from rq.timeouts import JobTimeoutException
 
 from core.choices import JobStatusChoices
 from core.models import Job
@@ -67,6 +68,10 @@ _UNSCHEDULABLE = object()
 
 # Warned and skipped rather than ending the pass: the script cannot run or load, or its own code raised an OSError.
 _REPLAY_FAILURES = LOAD_FAILURES + (ScriptNotExecutableError,)
+
+
+class _RunFormError(Exception):
+    """A recoverable error while preparing or validating a Script's run form."""
 
 
 @serialized_migration_step
@@ -427,10 +432,10 @@ def recreate_schedules(run):
             continue
         try:
             _recreate(run, entry, script, schedule_at, user, recreated)
-        except _REPLAY_FAILURES as error:
+        except (*_REPLAY_FAILURES, _RunFormError) as error:
             counts['skipped'] += 1
             counts['outstanding'] += 1
-            # script_class_context wraps load failures, and the Script's constructor and form code raise unwrapped.
+            # script_class_context wraps load failures, and an OSError from the Script's own code arrives unwrapped.
             cause = error.__cause__ if isinstance(error, ScriptResolutionError) else error
             if replacement := storage_failure_reason(cause):
                 logger.exception(
@@ -497,26 +502,51 @@ def _replay_schedule(entry):
 
 
 def _recreate(run, entry, script, schedule_at, user, recreated):
-    """Validate one captured schedule's input and enqueue it, recording the new job with it."""
+    """
+    Validate one captured schedule's input and enqueue it, recording the new job with it.
+
+    Raises ValidationError for rejected input or _RunFormError for unexpected form errors. The original unexpected
+    exception is recorded in the server log.
+    """
     # Locally, because jobs.py imports this tier.
     from ..jobs import NetBoxScriptJob
 
+    form_data = {**entry['data'], '_commit': entry['commit']}
     with script_class_context(script) as script_class:
-        instance = script_class()
-        # Through the form, because that is what turns the journal's keys back into the model instances
-        # an ObjectVar resolves to.
-        form = instance.as_form({**entry['data'], '_commit': entry['commit']})
-        if user is not None:
-            restrict_form_fields(form, user)
-        if not form.is_valid():
-            raise ValidationError([f'{field}: {", ".join(errors)}' for field, errors in form.errors.items()])
+        try:
+            try:
+                instance = script_class()
+                # Through the form, because that is what turns the journal's keys back into the model instances
+                # an ObjectVar resolves to.
+                form = instance.as_form(form_data)
+                if user is not None:
+                    restrict_form_fields(form, user)
+                # Formatting the Script's validation messages can itself raise an unexpected exception.
+                if not form.is_valid():
+                    raise ValidationError([f'{field}: {", ".join(errors)}' for field, errors in form.errors.items()])
+                input_summary = summarize_inputs(instance, form)
+            except ValidationError as invalid:
+                # Formatted here, so a message that cannot be formatted is an unexpected error, not rejected input.
+                raise ValidationError(invalid.messages) from None
+        except (*_REPLAY_FAILURES, ValidationError, JobTimeoutException):
+            raise
+        except Exception:
+            # NetBox persists unhandled tracebacks, which may expose internal runtime cache paths.
+            logger.exception(
+                'Could not recreate schedule for built-in Job %s against Script %s.', entry['job_pk'], script.pk
+            )
+            raise _RunFormError(
+                _(
+                    "An unexpected error occurred while preparing or validating the Script's run form. Check the "
+                    'server logs for details.'
+                )
+            ) from None
         data = dict(form.cleaned_data)
         # Popped exactly as the run view pops them, so no execution parameter reaches the script as a
         # variable value. The schedule itself comes from the captured Job row, not from these.
         commit = data.pop('_commit', True)
         for name in ('_schedule_at', '_interval', '_notifications'):
             data.pop(name, None)
-        input_summary = summarize_inputs(instance, form)
     with transaction.atomic():
         job = NetBoxScriptJob.enqueue_run(
             script,

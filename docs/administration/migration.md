@@ -510,10 +510,11 @@ A reference step completes when no retryable work remains. A missing
 replacement Script can leave it open. Once complete, the step returns its
 recorded result rather than scanning for new references.
 
-When a storage, cache or host I/O failure stops a schedule from being
-recreated, its warning gives a fixed reason instead of the error's own text,
-which can name server paths, and the step stays open. The server log keeps the
-original error with its traceback under the
+If a schedule cannot be recreated due to a storage, cache or host I/O
+failure, or an unexpected error while preparing or validating its run form,
+the warning gives a fixed reason instead of the error's own text, which can
+name server paths, and the step remains open for retry. The original exception
+and its traceback are recorded in the server log under the
 `netbox.plugins.netbox_scripts.migration` logger. A missing or damaged stored
 revision keeps its own message.
 

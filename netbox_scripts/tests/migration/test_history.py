@@ -6,6 +6,7 @@ from unittest.mock import patch
 import django_rq
 import netaddr
 from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
 from django.test import TestCase, override_settings
 from django.utils import timezone
 from rq.job import Job as RQJob
@@ -82,6 +83,34 @@ class Label(Script):
             Tag.objects.create(name='Label', slug='label')
         return self.request.user.username
 """
+
+# Patching time.sleep lets tests raise an exception with the revision's own frame in the traceback.
+LOOKUP_SCRIPT = b"""import time
+
+from extras.scripts import Script, StringVar
+
+
+def look_up(value):
+    time.sleep(0)
+
+
+class HostnameVar(StringVar):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.field_attrs['validators'] = [look_up]
+
+
+class Lookup(Script):
+    hostname = HostnameVar()
+
+    def run(self, data, commit):
+        return data['hostname']
+"""
+
+FORM_REASON = (
+    "An unexpected error occurred while preparing or validating the Script's run form. Check the server logs for "
+    'details.'
+)
 
 
 class LegacyJobMixin(RQQueueTestMixin, ReferenceMigrationMixin):
@@ -357,6 +386,18 @@ class RecreateSchedulesTestCase(LegacyJobMixin, TestCase):
         task = self.queue.jobs[0]
         task.func(*task.args, **task.kwargs)
         return self.new_jobs().get()
+
+    def lookup_before_deploy(self):
+        """Prepare two schedules for replay, with Lookup processed before Deploy, and return both built-in Jobs."""
+        module = self.legacy_synced_module('inventory/lookup.py', LOOKUP_SCRIPT)
+        lookup = Script.objects.get(module=module, name='Lookup')
+        deploy_schedule = self.legacy_schedule(scheduled=self.future())
+        lookup_schedule = self.legacy_schedule(script=lookup, data={'hostname': 'edge-1'}, scheduled=self.future())
+        self.cross_over()
+        self.assertEqual(
+            [entry['job_pk'] for entry in self.migration.journal['schedules']], [lookup_schedule.pk, deploy_schedule.pk]
+        )
+        return lookup_schedule, deploy_schedule
 
     def test_a_pending_schedule_comes_back_with_its_input_resolved(self):
         # The captured value is a key, and a form is what turns it back into the instance an
@@ -652,6 +693,166 @@ class RecreateSchedulesTestCase(LegacyJobMixin, TestCase):
         counts = references.recreate_schedules(self.migration)
 
         self.assertEqual(counts['recreated'], 1)
+
+    def test_an_unexpected_run_form_error_is_warned_without_runtime_details(self):
+        lookup_schedule, deploy_schedule = self.lookup_before_deploy()
+        script = self.plugin_script('Lookup')
+        storage_key = str(script.project.storage_key)
+        digest = script.project.active_revision.digest
+        failure = RuntimeError('Inventory lookup failed for edge-1')
+
+        with (
+            patch('time.sleep', side_effect=failure) as pause,
+            self.assertLogs('netbox.plugins.netbox_scripts.migration', 'ERROR') as logged,
+        ):
+            reference_job = MigrationReferencesJob.enqueue(immediate=True)
+            reference_job.refresh_from_db()
+            self.migration.refresh_from_db()
+            job_log = '\n'.join(entry['message'] for entry in reference_job.log_entries)
+            persisted = '\n'.join((job_log, reference_job.error, str(reference_job.data), *self.migration.warnings))
+            # Checked inside the capture, so a pass that leaks fails here and prints what NetBox stored.
+            for private in (
+                storage_key,
+                uuid.UUID(storage_key).hex,
+                digest,
+                str(self.cache_root),
+                PRIVATE_ROOT,
+                str(failure),
+            ):
+                self.assertNotIn(private, persisted)
+
+        pause.assert_called_once_with(0)
+        warning = (
+            f'Schedule "{lookup_schedule.name}" (Job {lookup_schedule.pk}) could not be recreated against {script}: '
+            f'{FORM_REASON}'
+        )
+        self.assertEqual(reference_job.status, JobStatusChoices.STATUS_COMPLETED)
+        self.assertEqual(reference_job.error, '')
+        self.assertIn(warning, job_log)
+        self.assertIn(warning, self.migration.warnings)
+        kept = dict(self.migration.journal['recreated_schedules'])
+        self.assertEqual(list(kept), [str(deploy_schedule.pk)])
+        self.assertFalse(self.migration.step_done(references.SCHEDULES_STEP))
+        self.assertEqual(
+            [record.getMessage() for record in logged.records],
+            [f'Could not recreate schedule for built-in Job {lookup_schedule.pk} against Script {script.pk}.'],
+        )
+        self.assertIs(logged.records[0].exc_info[1], failure)
+        self.assertIn(str(local_revision_dir(storage_key, digest)), '\n'.join(logged.output))
+
+        repeated = MigrationReferencesJob.enqueue(immediate=True)
+
+        repeated.refresh_from_db()
+        self.assertEqual(repeated.status, JobStatusChoices.STATUS_COMPLETED)
+        self.migration.refresh_from_db()
+        replayed = self.migration.journal['recreated_schedules']
+        self.assertEqual(sorted(replayed), sorted([str(deploy_schedule.pk), str(lookup_schedule.pk)]))
+        self.assertEqual(replayed[str(deploy_schedule.pk)], kept[str(deploy_schedule.pk)])
+        self.assertCountEqual(
+            self.new_jobs().filter(status=JobStatusChoices.STATUS_SCHEDULED).values_list('pk', flat=True),
+            replayed.values(),
+        )
+        self.assertTrue(self.migration.step_done(references.SCHEDULES_STEP))
+
+    def test_an_unexpected_error_from_the_script_constructor_is_warned_with_a_fixed_reason(self):
+        job = self.legacy_schedule(scheduled=self.future())
+        self.cross_over()
+        error = AttributeError("'NoneType' object has no attribute 'site'")
+
+        with (
+            patch.object(BaseScript, '__init__', side_effect=error),
+            self.assertLogs('netbox.plugins.netbox_scripts.migration', 'ERROR') as logged,
+        ):
+            counts, warnings = self.warnings_added(references.recreate_schedules, self.migration)
+
+        self.assertEqual(counts, {'recreated': 0, 'skipped': 1, 'shifted': 0, 'outstanding': 1})
+        self.assertEqual(
+            warnings,
+            [f'Schedule "Deploy" (Job {job.pk}) could not be recreated against {self.plugin_script()}: {FORM_REASON}'],
+        )
+        self.assertIs(logged.records[0].exc_info[1], error)
+
+    def test_a_validation_error_from_the_script_constructor_keeps_its_own_warning(self):
+        job = self.legacy_schedule(scheduled=self.future())
+        self.cross_over()
+        error = ValidationError('Choose a site in %(region)s first.', params={'region': 'EMEA'})
+
+        with (
+            patch.object(BaseScript, '__init__', side_effect=error),
+            self.assertNoLogs('netbox.plugins.netbox_scripts.migration', 'ERROR'),
+        ):
+            counts, warnings = self.warnings_added(references.recreate_schedules, self.migration)
+
+        warning = (
+            f'Schedule "Deploy" (Job {job.pk}) has invalid input for {self.plugin_script()} or selects an object its '
+            "owner cannot view, so it was not recreated: ['Choose a site in EMEA first.']"
+        )
+        self.assertEqual(counts, {'recreated': 0, 'skipped': 1, 'shifted': 0, 'outstanding': 0})
+        self.assertEqual(warnings, [warning])
+
+    def test_a_validation_message_that_cannot_be_rendered_is_warned_with_a_fixed_reason(self):
+        lookup_schedule, deploy_schedule = self.lookup_before_deploy()
+        # Its params lack the placeholder's key, so rendering the form's errors raises KeyError.
+        error = ValidationError('Host %(host)s does not resolve.', params={'name': 'edge-1'})
+
+        with (
+            patch('time.sleep', side_effect=error) as pause,
+            self.assertLogs('netbox.plugins.netbox_scripts.migration', 'ERROR') as logged,
+        ):
+            counts, warnings = self.warnings_added(references.recreate_schedules, self.migration)
+
+        pause.assert_called_once_with(0)
+        warning = (
+            f'Schedule "{lookup_schedule.name}" (Job {lookup_schedule.pk}) could not be recreated against '
+            f'{self.plugin_script("Lookup")}: {FORM_REASON}'
+        )
+        self.assertEqual(counts, {'recreated': 1, 'skipped': 1, 'shifted': 0, 'outstanding': 1})
+        self.assertEqual(warnings, [warning])
+        self.assertEqual(repr(logged.records[0].exc_info[1]), "KeyError('host')")
+        self.migration.refresh_from_db()
+        self.assertEqual(list(self.migration.journal['recreated_schedules']), [str(deploy_schedule.pk)])
+
+    def test_a_validation_error_the_script_raises_that_cannot_be_rendered_is_warned_with_a_fixed_reason(self):
+        job = self.legacy_schedule(scheduled=self.future())
+        self.cross_over()
+
+        for method in ('__init__', 'as_form'):
+            with self.subTest(method=method):
+                # Its params lack the placeholder's key, so rendering its messages raises KeyError.
+                error = ValidationError('Host %(host)s does not resolve.', params={'name': 'edge-1'})
+                with (
+                    patch.object(BaseScript, method, side_effect=error),
+                    self.assertLogs('netbox.plugins.netbox_scripts.migration', 'ERROR') as logged,
+                ):
+                    counts = references.recreate_schedules(self.migration)
+
+                self.assertEqual(counts, {'recreated': 0, 'skipped': 1, 'shifted': 0, 'outstanding': 1})
+                self.assertEqual(repr(logged.records[0].exc_info[1]), "KeyError('host')")
+                self.assertIs(logged.records[0].exc_info[1].__context__, error)
+
+        self.migration.refresh_from_db()
+        self.assertIn(
+            f'Schedule "Deploy" (Job {job.pk}) could not be recreated against {self.plugin_script()}: {FORM_REASON}',
+            self.migration.warnings,
+        )
+
+    def test_an_unexpected_error_from_the_input_summary_is_warned_with_a_fixed_reason(self):
+        job = self.legacy_schedule(scheduled=self.future())
+        self.cross_over()
+        error = TypeError('__str__ returned non-string (type NoneType)')
+
+        with (
+            patch('netbox_scripts.migration.references.summarize_inputs', side_effect=error),
+            self.assertLogs('netbox.plugins.netbox_scripts.migration', 'ERROR') as logged,
+        ):
+            counts, warnings = self.warnings_added(references.recreate_schedules, self.migration)
+
+        self.assertEqual(counts, {'recreated': 0, 'skipped': 1, 'shifted': 0, 'outstanding': 1})
+        self.assertEqual(
+            warnings,
+            [f'Schedule "Deploy" (Job {job.pk}) could not be recreated against {self.plugin_script()}: {FORM_REASON}'],
+        )
+        self.assertIs(logged.records[0].exc_info[1], error)
 
     def test_a_missing_stored_revision_keeps_its_own_warning(self):
         job = self.legacy_schedule(scheduled=self.future())
@@ -1327,3 +1528,22 @@ class RecreateSchedulesTestCase(LegacyJobMixin, TestCase):
                     self.assertNotIn(private, persisted)
                 self.assertIn(str(local_revision_dir(storage_key, digest)), '\n'.join(logged.output))
                 self.assertIs(logged.records[0].exc_info[1], timeout)
+
+    def test_a_timeout_in_the_run_form_still_stops_the_pass(self):
+        lookup_schedule, _deploy_schedule = self.lookup_before_deploy()
+        timeout = JobTimeoutException('Task exceeded maximum timeout value (300 seconds)')
+
+        with (
+            patch('time.sleep', side_effect=timeout) as pause,
+            self.assertLogs('netbox.plugins.netbox_scripts.jobs', 'ERROR') as logged,
+        ):
+            reference_job = MigrationReferencesJob.enqueue(immediate=True)
+
+        pause.assert_called_once_with(0)
+        reference_job.refresh_from_db()
+        self.assertEqual(reference_job.status, JobStatusChoices.STATUS_ERRORED)
+        self.assertEqual(reference_job.error, "JobTimeoutException('Migration reference pass timed out.')")
+        self.assertIs(logged.records[0].exc_info[1], timeout)
+        self.migration.refresh_from_db()
+        self.assertEqual(self.migration.journal.get('recreated_schedules', {}), {})
+        self.assertFalse(any(f'(Job {lookup_schedule.pk})' in warning for warning in self.migration.warnings))

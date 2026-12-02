@@ -71,14 +71,17 @@ def group(modules):
     return sorted(proposed, key=lambda item: item.key)
 
 
-def build_report(modules=None, read=None):
+def build_report(modules=None, read=None, *, check_existing_projects=None):
     """
     Return what a migration would do, changing nothing.
 
     Pass modules and read to report over supplied data rather than the live installation, which
-    is how the rules are exercised without a database. A supplied set reports no references.
+    is how the rules are exercised without a database. A supplied set skips the reference and Report
+    counts, and checks existing Projects only with check_existing_projects=True.
     """
     live = modules is None
+    if check_existing_projects is None:
+        check_existing_projects = live
     modules = legacy_source.legacy_modules() if live else modules
     read = read or legacy_source.read_source
     proposed = group(modules)
@@ -100,7 +103,7 @@ def build_report(modules=None, read=None):
             }
         )
         findings.extend(module_findings)
-    if live:
+    if check_existing_projects:
         findings.extend(_existing_project_findings(proposed))
     reports = legacy_source.legacy_report_count() if live else 0
     if reports:

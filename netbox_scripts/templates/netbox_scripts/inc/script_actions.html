@@ -19,11 +19,16 @@ operator sees that running is unavailable instead of finding no button.
       <i class="mdi mdi-play" aria-hidden="true"></i> {% trans "Run" %}
     </a>
   {% else %}
-    <button type="button"
-            class="btn btn-sm btn-primary"
-            disabled
-            title="{% blocktrans with reason=record.run_refusal_reason %}This Script cannot be run right now. {{ reason }}{% endblocktrans %}">
-      <i class="mdi mdi-play" aria-hidden="true"></i> {% trans "Run" %}
-    </button>
+    {% comment %}
+    Disabled buttons do not receive pointer events, so the tooltip is attached to the wrapper.
+    {% endcomment %}
+    <span class="d-inline-block"
+          tabindex="0"
+          data-bs-toggle="tooltip"
+          title="{% blocktrans with reason=record.run_refusal_reason %}This Script cannot be run right now. {{ reason }}{% endblocktrans %}">
+      <button type="button" class="btn btn-sm btn-primary" disabled>
+        <i class="mdi mdi-play" aria-hidden="true"></i> {% trans "Run" %}
+      </button>
+    </span>
   {% endif %}
 {% endif %}

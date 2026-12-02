@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import override_settings
+from django.test.html import parse_html
 from django.urls import reverse
 from django.utils.html import escape
 
@@ -1038,6 +1039,32 @@ class RunButtonTestCase(RunViewTestMixin, TestCase):
     def list_url(self):
         return reverse('plugins:netbox_scripts:netboxscript_list')
 
+    def elements(self, node):
+        """Every element below a parsed HTML node."""
+        for child in node.children:
+            if not isinstance(child, str):
+                yield child
+                yield from self.elements(child)
+
+    def assertDisabledRunTooltip(self, content, reason):
+        """Assert one focusable wrapper carries the reason as its tooltip around the disabled Run button."""
+        holders = [
+            element
+            for element in self.elements(parse_html(content))
+            if dict(element.attributes).get('title', '').startswith('This Script cannot be run right now.')
+        ]
+        self.assertEqual(len(holders), 1)
+        attributes = dict(holders[0].attributes)
+        self.assertIn(reason, attributes['title'])
+        # NetBox's theme turns pointer events off on .btn:disabled and .btn.disabled, which hides a title there.
+        self.assertNotIn('disabled', attributes)
+        self.assertNotIn('disabled', attributes.get('class', '').split())
+        self.assertEqual(attributes.get('data-bs-toggle'), 'tooltip')
+        self.assertEqual(attributes.get('tabindex'), '0')
+        buttons = [dict(element.attributes) for element in self.elements(holders[0]) if element.name == 'button']
+        self.assertEqual(len(buttons), 1)
+        self.assertIn('disabled', buttons[0])
+
     def test_the_list_offers_a_run_button_to_a_permitted_user(self):
         self.grant('view', 'run')
 
@@ -1067,9 +1094,7 @@ class RunButtonTestCase(RunViewTestMixin, TestCase):
                 content = self.client.get(self.list_url(), {'view': view}).content.decode()
 
                 self.assertNotIn(self.url('run'), content)
-                # Specific to our own button, so a stray "disabled" elsewhere on the page cannot pass it.
-                self.assertIn('This Script cannot be run right now.', content)
-                self.assertIn('It is retired', content)
+                self.assertDisabledRunTooltip(content, 'It is retired')
 
     def test_the_detail_page_offers_the_run_button_too(self):
         self.grant('view', 'run')
@@ -1089,8 +1114,7 @@ class RunButtonTestCase(RunViewTestMixin, TestCase):
 
         # The Run ViewTab is gated on the permission rather than on executability, so its link
         # is still here. It is the button that goes inert.
-        self.assertIn('disabled', content)
-        self.assertIn('This Script cannot be run right now. It is retired', content)
+        self.assertDisabledRunTooltip(content, 'It is retired')
 
 
 class OverriddenDefaultsTestCase(RunViewTestMixin, TestCase):

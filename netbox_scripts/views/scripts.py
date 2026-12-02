@@ -24,6 +24,7 @@ from utilities.request import copy_safe_request
 from utilities.views import ViewTab, register_model_view
 
 from ..choices import ScriptListViewChoices
+from ..constants import LOG_LEVEL_RANK
 from ..execution import LOAD_FAILURES, ScriptNotExecutableError, script_class_context
 from ..filtersets import NetBoxScriptFilterSet, ScriptFileFilterSet
 from ..forms import (
@@ -302,7 +303,7 @@ class NetBoxScriptResultView(generic.ObjectView):
         )
         threshold = request.GET.get('log_threshold')
         # Normalized here as well as in log_rows, so the dropdown can mark the level in force.
-        if threshold not in LogLevelChoices.SYSTEM_LEVELS:
+        if threshold not in LOG_LEVEL_RANK:
             threshold = LogLevelChoices.LOG_INFO
         table = NetBoxScriptLogTable(log_rows(job, threshold))
         table.configure(request)
@@ -330,11 +331,9 @@ def log_rows(job, threshold):
     """
     Return one run's Script log entries as table rows, dropping anything below the given level.
 
-    Severity comes from the logging vocabulary's own mapping to stdlib levels, so a level added
-    there is ranked without anything here changing. An unrecognised threshold falls back to
-    info, which is what an operator who typed one by hand should see rather than an error.
+    An unrecognised threshold falls back to info.
     """
-    ranks = LogLevelChoices.SYSTEM_LEVELS
+    ranks = LOG_LEVEL_RANK
     entries = (job.data or {}).get('log') or []
     minimum = ranks.get(threshold, ranks[LogLevelChoices.LOG_INFO])
     rows = []

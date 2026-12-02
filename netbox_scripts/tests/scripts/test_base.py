@@ -4,6 +4,7 @@ from datetime import timedelta
 from django.test import TestCase
 
 from core.choices import JobNotificationChoices
+from netbox_scripts import constants
 from netbox_scripts.scripts import (
     AbortScript,
     BaseScript,
@@ -59,6 +60,9 @@ class LogLevelChoicesTestCase(TestCase):
                 LogLevelChoices.LOG_FAILURE: logging.ERROR,
             },
         )
+
+    def test_log_level_ranks_match_the_choice_set(self):
+        self.assertEqual(set(constants.LOG_LEVEL_RANK), set(LogLevelChoices.values()))
 
 
 class ScriptMetaTestCase(TestCase):

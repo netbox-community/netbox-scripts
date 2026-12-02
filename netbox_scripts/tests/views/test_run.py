@@ -725,13 +725,21 @@ class ResultViewTestCase(RunViewTestMixin, TestCase):
     def test_records_below_the_threshold_are_left_out(self):
         self.grant('view', 'run')
         self.grant('view', model=Job)
-        job = self.finished_job()
+        levels = ['debug', 'info', 'success', 'warning', 'failure']
+        job = self.finished_job(
+            log=[
+                {'time': '2026-07-30T12:00:00+00:00', 'status': level, 'message': f'Logged at {level}', 'obj': None}
+                for level in levels
+            ]
+        )
 
-        default = self.client.get(self.url('result', job_pk=job.pk)).content.decode()
-        verbose = self.client.get(f'{self.url("result", job_pk=job.pk)}?log_threshold=debug').content.decode()
-
-        self.assertNotIn('a debug line', default)
-        self.assertIn('a debug line', verbose)
+        for position, threshold in enumerate(levels):
+            with self.subTest(threshold=threshold):
+                response = self.client.get(self.url('result', job_pk=job.pk), {'log_threshold': threshold})
+                shown = [row.record['status'] for row in response.context['table'].rows]
+                self.assertEqual(shown, levels[position:])
+        response = self.client.get(self.url('result', job_pk=job.pk))
+        self.assertEqual([row.record['status'] for row in response.context['table'].rows], levels[1:])
 
     def test_the_job_log_ignores_the_script_log_controls(self):
         self.grant('view', 'run')

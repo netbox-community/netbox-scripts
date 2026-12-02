@@ -23,7 +23,7 @@ from netbox_scripts.models import (
 from netbox_scripts.storage import config, service
 from netbox_scripts.storage.locks import advisory_key, project_lock, project_write_lock
 from netbox_scripts.tests.plugin_testing import ObjectPermissionTestMixin, PluginTestCases
-from netbox_scripts.ui import ScriptProjectPanel, ScriptProjectStatePanel
+from netbox_scripts.ui import ScriptProjectPanel, ScriptProjectSourcePanel, ScriptProjectStatePanel
 from netbox_scripts.views import ScriptProjectRepairView
 from users.models import ObjectPermission
 from utilities.testing import TestCase, create_tags, create_test_user, post_data
@@ -462,6 +462,9 @@ class ScriptProjectSourceStateViewTestCase(ObjectPermissionTestMixin, TestCase):
     def test_the_panel_links_the_current_revision(self):
         self.grant(ScriptProject, 'view')
         self.assertIn(self.revision.get_absolute_url(), self.body())
+
+    def test_related_objects_link_to_their_pages(self):
+        self.assertTrue(ScriptProjectSourcePanel._attrs['data_source'].linkify)
 
     def test_the_panel_omits_revision_implementation_fields(self):
         # The manifest and the full digest belong to a diagnostic view. The project's own

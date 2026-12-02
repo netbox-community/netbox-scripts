@@ -11,7 +11,7 @@ class NetBoxScriptPanel(ObjectAttributesPanel):
 
     title = _('Script')
 
-    project = attrs.RelatedObjectAttr('project', label=_('Script Project'))
+    project = attrs.RelatedObjectAttr('project', label=_('Script Project'), linkify=True)
     module_path = attrs.TextAttr('module_path', label=_('Module path'))
     class_name = attrs.TextAttr('class_name', label=_('Class name'))
     display_name = attrs.TextAttr('display_name', label=_('Display name'))
@@ -25,7 +25,7 @@ class NetBoxScriptStatePanel(ObjectAttributesPanel):
     title = _('Publication')
 
     is_retired = attrs.BooleanAttr('is_retired', label=_('Retired'))
-    last_seen_revision = attrs.RelatedObjectAttr('last_seen_revision', label=_('Last seen revision'))
+    last_seen_revision = attrs.RelatedObjectAttr('last_seen_revision', label=_('Last seen revision'), linkify=True)
     # One row per execution default rather than the metadata JSON, which rendered as a raw dict.
     # Each reads a model accessor, so the panel never reaches into the record itself.
     commit_default = attrs.BooleanAttr('commit_default', label=_('Commit by default'))
@@ -39,7 +39,7 @@ class ScriptProjectRevisionPanel(ObjectAttributesPanel):
 
     title = _('Revision')
 
-    project = attrs.RelatedObjectAttr('project', label=_('Script Project'))
+    project = attrs.RelatedObjectAttr('project', label=_('Script Project'), linkify=True)
     digest = attrs.TextAttr('digest', label=_('Digest'))
     script_file_digest = attrs.TextAttr('script_file_digest', label=_('Script file digest'))
     file_count = attrs.NumericAttr('file_count', label=_('Files'))
@@ -94,7 +94,7 @@ class ScriptFilePanel(ObjectAttributesPanel):
         ),
     )
 
-    project = attrs.RelatedObjectAttr('project', label=_('Script Project'))
+    project = attrs.RelatedObjectAttr('project', label=_('Script Project'), linkify=True)
     source_path = attrs.TextAttr('source_path', label=_('Source path'))
     enabled = attrs.BooleanAttr('enabled', label=_('Enabled'))
     description = attrs.TextAttr('description', label=_('Description'))
@@ -164,7 +164,7 @@ class ScriptProjectSourcePanel(ObjectAttributesPanel):
     title = _('Source')
 
     source_type = attrs.ChoiceAttr('source_type', label=_('Source type'))
-    data_source = attrs.RelatedObjectAttr('data_source', label=_('Data source'))
+    data_source = attrs.RelatedObjectAttr('data_source', label=_('Data source'), linkify=True)
     data_path = attrs.TextAttr('data_path', label=_('Data path'))
     activation_policy = attrs.ChoiceAttr('activation_policy', label=_('Activation policy'))
 

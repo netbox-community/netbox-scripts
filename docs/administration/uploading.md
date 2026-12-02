@@ -135,21 +135,26 @@ The same request with an earlier `retired` revision returns the Project to it.
 
 A revision can stay `materialized` while no RQ worker is running, after its
 queued validation task was lost, or when an attempt could not start or finish.
-A worker that stops during validation can leave it `validating`. A timeout is
-not a verdict on the source and cancels no queued or running work: a queued
-validation can still run, and an automatic policy can still activate the
-revision.
+A worker that stops during validation can leave it `validating`. A poll
+timeout is not a verdict on the source and cancels no queued or running work:
+a queued validation can still run, and an automatic policy can still activate
+the revision.
 
 Find the cause before validating again. A revision that stays `materialized`
-with a `last_validation_failure` met a problem outside its source, such as an
-unavailable storage backend. That reason can be left from an earlier attempt,
+with a `last_validation_failure` met a problem such as an unavailable storage
+backend or a [timeout](../reference/runtime.md#how-validation-reaches-a-verdict)
+of its validation Job. That reason can be left from an earlier attempt,
 so also check the **Revision validation** Jobs and their logs on the **Jobs**
 page, and the queues and workers under *Admin > System > Background Tasks*.
-Once the cause is fixed, keep polling while the revision's validation Job still
-waits in a queue. Otherwise, send the same body to `validate/` to queue its
-validation again. It accepts a `materialized` revision, and a `validating` one
-only once its 30-minute validation lease has expired, so a validation still in
-progress is not queued twice.
+The source itself can also cause the validation Job's timeout, through a slow
+module import, Script construction or form building. In that case, validating
+the same revision again can time out again, so submit corrected source instead.
+
+Once any other cause is fixed, keep polling while the revision's validation Job
+still waits in a queue. Otherwise, send the same body to `validate/` to queue
+its validation again. It accepts a `materialized` revision, and a `validating`
+one only once its 30-minute validation lease has expired, so a validation still
+in progress is not queued twice.
 See the [Script Project reference](../reference/models/scriptproject.md#api)
 for each action's permissions and responses.
 

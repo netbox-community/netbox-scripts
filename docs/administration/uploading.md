@@ -175,7 +175,7 @@ retired revision available for rollback. Activating another revision retires the
 previous active one in the same step.
 
 Activation verifies stored source again. If it no longer matches the manifest,
-activation is refused and the current revision remains in service.
+activation is refused and any active revision remains in service.
 
 ## Review source and revision status
 
@@ -183,10 +183,12 @@ activation is refused and the current revision remains in service.
 source, such as waiting for validation or failing it. When a reselection or revert
 reuses an earlier revision that is not active, it may describe that revision instead.
 
-**Current revision** describes the active revision or, before the first activation,
-the newest stored revision. It shows the date, status, digest, file count, size and
-activation time. The two panels may describe different revisions when newer source
-is not active yet.
+**Current revision** describes the active revision or, if none is active, the
+[accepted source](../reference/models/scriptproject.md#limitations) revision.
+If the Project has no accepted source, it describes the newest stored
+revision instead. It shows the date, status, digest, file count, size and
+activation time. The two panels may describe different revisions when a
+source change has not yet been activated.
 
 The **Revisions** tab lists revision history. Rows can share a content digest but
 have different Script File selections. The **Script Files** column shows how many

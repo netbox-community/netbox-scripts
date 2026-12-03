@@ -499,9 +499,8 @@ class ScriptProject(PrimaryModel):
         """
         The revision whose tree is this project's source right now, or None.
 
-        The active revision when there is one, otherwise the newest revision that holds stored
-        content, so a project with no active revision still has a tree to enumerate.
-        Cached per instance.
+        Prefer the active revision, then the accepted stored source, falling back
+        to the newest stored revision. Cached per instance.
         """
         # The detail view reads a field of it per panel row, and every caller reloads or wants it as is.
         return self.active_revision or self.latest_stored_revision()

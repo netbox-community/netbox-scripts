@@ -113,7 +113,7 @@ class DataSourceCandidatesTestCase(TestCase):
 
 
 class RevisionManifestCandidatesTestCase(TestCase):
-    """An upload project has no data source, so its newest stored revision is the inventory."""
+    """An upload project has no data source, so its current revision is the inventory."""
 
     @classmethod
     def setUpTestData(cls):

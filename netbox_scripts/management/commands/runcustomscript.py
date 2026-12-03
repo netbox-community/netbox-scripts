@@ -175,9 +175,10 @@ class Command(BaseCommand):
     def report(self, job, threshold):
         """Print the run's log entries at or above the requested level."""
         ranks = LOG_LEVEL_RANK
-        minimum = ranks.get(threshold, ranks[LogLevelChoices.LOG_INFO])
+        info_rank = ranks[LogLevelChoices.LOG_INFO]
+        minimum = ranks.get(threshold, info_rank)
         for entry in (job.data or {}).get('log') or []:
             status = entry.get('status') or ''
-            if ranks.get(status, minimum) < minimum:
+            if ranks.get(status, info_rank) < minimum:
                 continue
             self.stdout.write(f'[{status}] {entry.get("message") or ""}')

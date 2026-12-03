@@ -108,6 +108,21 @@ class RunCustomScriptCommandTestCase(ScriptJobTestMixin, TestCase):
 
         self.assertEqual(printed.splitlines(), ['[success] A success line', '[warning] A warning line'])
 
+    def test_an_unknown_status_ranks_as_info(self):
+        log = [
+            {'status': 'default', 'message': 'A legacy line'},
+            {'status': 'notice', 'message': 'A notice line'},
+            {'message': 'A line without a level'},
+        ]
+        job = Job(data={'log': log})
+        lines = ['[default] A legacy line', '[notice] A notice line', '[] A line without a level']
+
+        for threshold in ['debug', 'info', 'success', 'warning', 'failure']:
+            with self.subTest(threshold=threshold):
+                out = io.StringIO()
+                Command(stdout=out).report(job, threshold)
+                self.assertEqual(out.getvalue().splitlines(), lines if threshold in ('debug', 'info') else [])
+
     def test_a_script_that_raises_fails_the_command(self):
         self.publish({'deploy.py': RAISES})
 

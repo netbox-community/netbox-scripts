@@ -741,6 +741,23 @@ class ResultViewTestCase(RunViewTestMixin, TestCase):
         response = self.client.get(self.url('result', job_pk=job.pk))
         self.assertEqual([row.record['status'] for row in response.context['table'].rows], levels[1:])
 
+    def test_an_unknown_status_ranks_as_info(self):
+        self.grant('view', 'run')
+        self.grant('view', model=Job)
+        job = self.finished_job(
+            log=[
+                {'time': '2026-07-30T12:00:00+00:00', 'status': 'default', 'message': 'A legacy line', 'obj': None},
+                {'time': '2026-07-30T12:00:01+00:00', 'status': 'notice', 'message': 'A notice line', 'obj': None},
+                {'time': '2026-07-30T12:00:02+00:00', 'message': 'A line without a level', 'obj': None},
+            ]
+        )
+
+        for threshold in ['debug', 'info', 'success', 'warning', 'failure']:
+            with self.subTest(threshold=threshold):
+                response = self.client.get(self.url('result', job_pk=job.pk), {'log_threshold': threshold})
+                shown = [row.record['status'] for row in response.context['table'].rows]
+                self.assertEqual(shown, ['default', 'notice', None] if threshold in ('debug', 'info') else [])
+
     def test_the_job_log_ignores_the_script_log_controls(self):
         self.grant('view', 'run')
         self.grant('view', model=Job)

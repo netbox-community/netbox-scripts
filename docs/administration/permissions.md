@@ -87,6 +87,13 @@ the page, inventory, staging and verification, but not the other four passes.
 The Migration page shows each pass's latest Job, and the results it reads from
 that Job, only to users whose `core.view_job` permission covers that Job.
 
+A migration's own page, which the **State** badge opens, shows its state,
+versions and completed steps with `add`. Its recorded warnings also need
+`migrate`, whatever Project constraints that grant carries. They can name
+objects and users outside the viewer's permissions, including deleted ones.
+Each pass also logs the warnings it adds in its own Job's log, shown to users
+whose `core.view_job` permission covers that Job.
+
 See [Migration](migration.md) for the maintenance requirements, retained modules
 and Report-access implications. These permissions do not provide a complete
 barrier against new built-in Script runs.

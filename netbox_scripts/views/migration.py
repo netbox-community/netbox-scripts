@@ -164,18 +164,18 @@ def _completed(job):
 
 
 class BaseMigrationView(ContentTypePermissionRequiredMixin, View):
-    """Shared gate for the migration surface, and for the passes that only read or stage."""
+    """Shared gate for the migration surface, inventory and staging."""
 
     def get_required_permission(self):
         # A pass acts on the built-in feature, so the gate is what it produces: Projects.
         return get_permission_for_model(ScriptProject, 'add')
 
 
-class DestructiveMigrationView(BaseMigrationView):
-    """Gate for the steps past the fence, which close and rewrite rows of the built-in feature."""
+class PrivilegedMigrationView(BaseMigrationView):
+    """Gate for the passes past the fence and for verification."""
 
     def get_required_permission(self):
-        # Closing rows of the built-in feature is not a form of creating a Project.
+        # Neither closing built-in rows nor reporting on the migration is a form of creating a Project.
         return get_permission_for_model(ScriptProject, 'migrate')
 
 
@@ -396,7 +396,7 @@ class MigrationStagingView(BaseMigrationView):
         return redirect('plugins:netbox_scripts:migration')
 
 
-class MigrationCutoverView(DestructiveMigrationView):
+class MigrationCutoverView(PrivilegedMigrationView):
     """Queue the cutover, confirming first and requiring the backup to be acknowledged."""
 
     template_name = 'netbox_scripts/migration_cutover.html'
@@ -440,7 +440,7 @@ class MigrationCutoverView(DestructiveMigrationView):
         return redirect('plugins:netbox_scripts:migration')
 
 
-class MigrationActivationView(DestructiveMigrationView):
+class MigrationActivationView(PrivilegedMigrationView):
     """Queue activation of the staged Projects."""
 
     def post(self, request):
@@ -455,7 +455,7 @@ class MigrationActivationView(DestructiveMigrationView):
         return redirect('plugins:netbox_scripts:migration')
 
 
-class MigrationReferencesView(DestructiveMigrationView):
+class MigrationReferencesView(PrivilegedMigrationView):
     """Queue the reference pass that moves Event Rules and permissions onto the plugin."""
 
     def post(self, request):
@@ -471,7 +471,7 @@ class MigrationReferencesView(DestructiveMigrationView):
         return redirect('plugins:netbox_scripts:migration')
 
 
-class MigrationCleanupView(DestructiveMigrationView):
+class MigrationCleanupView(PrivilegedMigrationView):
     """Queue the cleanup, confirming first."""
 
     template_name = 'netbox_scripts/migration_cleanup.html'
@@ -494,7 +494,7 @@ class MigrationCleanupView(DestructiveMigrationView):
         return redirect('plugins:netbox_scripts:migration')
 
 
-class MigrationVerificationView(BaseMigrationView):
+class MigrationVerificationView(PrivilegedMigrationView):
     """Queue the pass that reports whether a migration landed."""
 
     def post(self, request):

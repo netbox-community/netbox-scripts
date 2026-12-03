@@ -202,8 +202,8 @@ Viewing them requires the **`migrate`** action. A Job log shows only the
 warnings its own pass added, so a repeated pass does not log one that is
 already recorded.
 
-Inventory, staging and verification require permission to **add** a Script
-Project. Cutover, activation, repointing and cleanup require the separate Script
+Inventory and staging require permission to **add** a Script Project. Cutover,
+activation, repointing, cleanup and verification require the separate Script
 Project **`migrate`** action. The page itself requires `add`. It shows a pass's
 latest Job, and what it reads from that Job, only if your *Core > Jobs* view
 permission covers that Job, including its constraints. That covers inventory

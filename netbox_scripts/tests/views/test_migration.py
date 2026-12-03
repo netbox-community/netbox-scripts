@@ -1546,28 +1546,40 @@ class MigrationTriggerTestCase(ObjectPermissionTestMixin, TestCase):
 
     def test_the_verify_button_is_offered_at_every_state(self):
         # It reads only, so unlike every other pass it waits on nothing.
+        self.grant('add', 'migrate')
+
+        response = self.client.get(self.url('migration'))
+
+        self.assertHttpStatus(response, 200)
+        self.assertIn(self.url('migration_verify'), response.content.decode())
+
+    def test_a_staging_user_is_not_offered_the_verification(self):
         self.grant('add')
 
-        self.assertIn('Verify', self.client.get(self.url('migration')).content.decode())
+        response = self.client.get(self.url('migration'))
+
+        self.assertHttpStatus(response, 200)
+        self.assertNotIn(self.url('migration_verify'), response.content.decode())
 
     def test_the_verify_route_queues_the_job_and_returns_to_the_page(self):
-        self.grant('add')
+        self.grant('add', 'migrate')
         response = self.client.post(self.url('migration_verify'))
         self.assertHttpStatus(response, 302)
         self.assertEqual(response.url, self.url('migration'))
         self.verification.assert_called_once()
 
-    def test_the_verify_route_takes_the_staging_permission_not_the_migrate_one(self):
+    def test_the_verify_route_needs_the_migrate_permission(self):
         self.assertHttpStatus(self.client.post(self.url('migration_verify')), 403)
 
         self.grant('add')
+        self.grant_job_view(constraints={'user': '$user'})
 
-        self.assertHttpStatus(self.client.post(self.url('migration_verify')), 302)
-        self.verification.assert_called_once()
+        self.assertHttpStatus(self.client.post(self.url('migration_verify')), 403)
+        self.verification.assert_not_called()
 
     def test_the_verify_route_is_never_refused_for_being_queued(self):
         # It writes nothing, so two at once race on nothing.
-        self.grant('add')
+        self.grant('add', 'migrate')
         self.record(MigrationVerificationJob, status=JobStatusChoices.STATUS_RUNNING)
 
         self.assertHttpStatus(self.client.post(self.url('migration_verify')), 302)

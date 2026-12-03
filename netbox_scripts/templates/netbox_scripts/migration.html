@@ -327,8 +327,7 @@ Context:
         </div>
         {% comment %}
         The seven passes in the order they run, each numbered, with the one next_action names
-        filled and the rest outlined. Verification is last despite sitting outside the destructive
-        gate with the inventory: the gate says who may run a pass, not when it runs.
+        filled and the rest outlined.
         {% endcomment %}
         <div class="card-footer text-end">
           <form action="{% url 'plugins:netbox_scripts:migration_inventory' %}"
@@ -369,14 +368,14 @@ Context:
               <a href="{% url 'plugins:netbox_scripts:migration_cleanup' %}"
                  class="btn btn-{% if next_action != 'cleanup' %}outline-{% endif %}danger{% if cleanup_queued %} disabled{% endif %}">6. {% trans "Clean up" %}</a>
             {% endif %}
+            <form action="{% url 'plugins:netbox_scripts:migration_verify' %}"
+                  method="post"
+                  class="d-inline">
+              {% csrf_token %}
+              <button type="submit"
+                      class="btn btn-{% if next_action != 'verify' %}outline-{% endif %}primary">7. {% trans "Verify" %}</button>
+            </form>
           {% endif %}
-          <form action="{% url 'plugins:netbox_scripts:migration_verify' %}"
-                method="post"
-                class="d-inline">
-            {% csrf_token %}
-            <button type="submit"
-                    class="btn btn-{% if next_action != 'verify' %}outline-{% endif %}primary">7. {% trans "Verify" %}</button>
-          </form>
         </div>
       </div>
     </div>

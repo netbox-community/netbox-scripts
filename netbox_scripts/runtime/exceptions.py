@@ -61,8 +61,9 @@ class DiscoveryError(Exception):
     Raised when an imported script file declares an invalid script publication.
 
     A content statement about the revision: the module imported fine but its script_order
-    or class layout breaks the publication contract. The code attribute holds one of the
-    fixed rejection codes and name identifies the offending class where one exists.
+    or class layout breaks the publication contract, or its code raised while discovery read
+    it. The code attribute holds one of the fixed rejection codes and name identifies the
+    offending class where one exists.
     """
 
     def __init__(self, message, code, name=None):
@@ -76,9 +77,10 @@ class ScriptMetadataError(Exception):
     Raised when a published script class cannot be described for storage.
 
     A content statement about the revision, like DiscoveryError: the class published, but
-    its run form cannot be built or its identity does not fit what a row can hold. The code
-    attribute holds one of the fixed rejection codes and name identifies the offending class,
-    variable, or field. __cause__ carries the original exception when project code raised.
+    its run form cannot be built, its identity does not fit what a row can hold, or its code
+    raised while it was inspected. The code attribute holds one of the fixed rejection codes
+    and name identifies the offending class, variable, or field. __cause__ carries the
+    original exception when project code raised.
     """
 
     def __init__(self, message, code, name=None):

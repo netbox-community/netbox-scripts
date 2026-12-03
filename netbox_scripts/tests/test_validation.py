@@ -61,6 +61,9 @@ IO_REASON = 'An I/O error occurred on the server. Check the server logs for deta
 VERIFICATION_REASON = (
     'The stored Script File snapshot or manifest failed verification. Check the server logs for details.'
 )
+DISCOVERY_REASON = (
+    'An unexpected error occurred while discovering the Scripts in this file. Check the server logs for details.'
+)
 STORE_WARNING = 'WARNING:netbox.plugins.netbox_scripts.storage:'
 VALIDATION_WARNING = 'WARNING:netbox.plugins.netbox_scripts.validation:'
 
@@ -618,6 +621,361 @@ class VerdictTestCase(ValidationTestMixin, TestCase):
                 self.assertIsNone(revision.validation_job_id)
                 self.assertEqual(revision.validation_errors, [])
 
+    def test_project_code_raising_during_discovery_is_an_invalid_verdict_and_spares_the_sibling(self):
+        bad = self.declare('deploy.py')
+        good = self.declare('audit.py')
+        source = (
+            b'from netbox_scripts.scripts import Script\n\n\n'
+            b'class Deploy(Script):\n'
+            b'    pass\n\n\n'
+            b'def __getattr__(name):\n'
+            b'    raise RuntimeError(name)\n'
+        )
+        revision = self.stage({'deploy.py': source, 'audit.py': script_source('Audit')})
+
+        with self.assertLogs('netbox.plugins.netbox_scripts.validation', 'ERROR') as logged:
+            result = validate_revision(revision, job=self.job)
+
+        self.assertEqual(result.status, RevisionStatusChoices.INVALID)
+        self.assertEqual(result.discovered_scripts, [])
+        self.assertEqual(
+            result.validation_errors,
+            [
+                {
+                    'source_path': 'deploy.py',
+                    'code': 'script_discovery_failed',
+                    'message': DISCOVERY_REASON,
+                    'exception_type': None,
+                    'traceback': None,
+                }
+            ],
+        )
+        message = (
+            f'Project code in deploy.py raised during validation of revision {revision.pk} of Script Project '
+            f'{self.project.pk}.'
+        )
+        self.assertEqual([record.getMessage() for record in logged.records], [message])
+        self.assertEqual(repr(logged.records[0].exc_info[1]), "RuntimeError('script_order')")
+        bad.refresh_from_db()
+        good.refresh_from_db()
+        self.assertEqual(bad.discovery_status, FileDiscoveryStatusChoices.FAILED)
+        self.assertEqual(bad.discovery_error, DISCOVERY_REASON)
+        self.assertEqual(good.discovery_status, FileDiscoveryStatusChoices.DISCOVERED)
+        self.assertEqual(good.discovery_error, '')
+
+    def test_system_exit_during_discovery_is_an_invalid_verdict(self):
+        self.declare('deploy.py')
+        source = (
+            b'from netbox_scripts.scripts import Script\n\n\n'
+            b'class Deploy(Script):\n'
+            b'    pass\n\n\n'
+            b'def __getattr__(name):\n'
+            b'    raise SystemExit(name)\n'
+        )
+
+        with self.assertLogs('netbox.plugins.netbox_scripts.validation', 'ERROR'):
+            result = validate_revision(self.stage({'deploy.py': source}), job=self.job)
+
+        self.assertEqual(result.status, RevisionStatusChoices.INVALID)
+        self.assertEqual([record['code'] for record in result.validation_errors], ['script_discovery_failed'])
+
+    def test_system_exit_during_inspection_is_an_invalid_verdict(self):
+        self.declare('deploy.py')
+        source = (
+            b'from netbox_scripts.scripts import Script\n\n\n'
+            b'class Deploy(Script):\n'
+            b'    def __init__(self, *args, **kwargs):\n'
+            b'        raise SystemExit(3)\n'
+        )
+
+        with self.assertLogs('netbox.plugins.netbox_scripts.validation', 'ERROR'):
+            result = validate_revision(self.stage({'deploy.py': source}), job=self.job)
+
+        self.assertEqual(result.status, RevisionStatusChoices.INVALID)
+        self.assertEqual([record['code'] for record in result.validation_errors], ['script_inspection_failed'])
+
+    def test_a_timeout_during_discovery_releases_the_claim(self):
+        self.declare('deploy.py')
+        source = (
+            b'from rq.timeouts import JobTimeoutException\n'
+            b'from netbox_scripts.scripts import Script\n\n\n'
+            b'class Deploy(Script):\n'
+            b'    pass\n\n\n'
+            b'def __getattr__(name):\n'
+            b'    raise JobTimeoutException("worker deadline")\n'
+        )
+        revision = self.stage({'deploy.py': source})
+
+        with self.assertRaises(JobTimeoutException):
+            validate_revision(revision, job=self.job, passthrough=(JobTimeoutException,))
+
+        revision.refresh_from_db()
+        self.assertEqual(revision.status, RevisionStatusChoices.MATERIALIZED)
+        self.assertIsNone(revision.validation_job_id)
+        self.assertEqual(revision.validation_errors, [])
+
+    def test_a_timeout_during_inspection_releases_the_claim(self):
+        self.declare('deploy.py')
+        source = (
+            b'from rq.timeouts import JobTimeoutException\n'
+            b'from netbox_scripts.scripts import Script\n\n\n'
+            b'class Slow:\n'
+            b'    def __str__(self):\n'
+            b'        raise JobTimeoutException("worker deadline")\n\n\n'
+            b'class Deploy(Script):\n'
+            b'    description = Slow()\n'
+        )
+        revision = self.stage({'deploy.py': source})
+
+        with self.assertRaises(JobTimeoutException):
+            validate_revision(revision, job=self.job, passthrough=(JobTimeoutException,))
+
+        revision.refresh_from_db()
+        self.assertEqual(revision.status, RevisionStatusChoices.MATERIALIZED)
+        self.assertIsNone(revision.validation_job_id)
+        self.assertEqual(revision.validation_errors, [])
+
+    def test_an_io_error_during_discovery_records_a_fixed_reason(self):
+        self.declare('deploy.py')
+        source = (
+            b'from netbox_scripts.scripts import Script\n\n\n'
+            b'class Deploy(Script):\n'
+            b'    pass\n\n\n'
+            b'def __getattr__(name):\n'
+            b"    raise PermissionError(13, 'Permission denied', '/srv/netbox/private/settings.yaml')\n"
+        )
+        revision = self.stage({'deploy.py': source})
+
+        with (
+            self.assertLogs('netbox.plugins.netbox_scripts.validation', 'ERROR') as logged,
+            self.assertRaises(PermissionError),
+        ):
+            validate_revision(revision, job=self.job)
+
+        revision.refresh_from_db()
+        self.assertEqual(revision.status, RevisionStatusChoices.MATERIALIZED)
+        self.assertIsNone(revision.validation_job_id)
+        self.assertEqual(revision.last_validation_failure, f'PermissionError: {IO_REASON}')
+        self.assertEqual(
+            [record.getMessage() for record in logged.records],
+            [f'Could not validate revision {revision.pk} of Script Project {self.project.pk}.'],
+        )
+
+    def test_an_io_error_during_inspection_records_a_fixed_reason(self):
+        self.declare('deploy.py')
+        source = (
+            b'from netbox_scripts.scripts import Script\n\n\n'
+            b'class Loud:\n'
+            b'    def __str__(self):\n'
+            b"        raise PermissionError(13, 'Permission denied', '/srv/netbox/private/settings.yaml')\n\n\n"
+            b'class Deploy(Script):\n'
+            b'    description = Loud()\n'
+        )
+        revision = self.stage({'deploy.py': source})
+
+        with (
+            self.assertLogs('netbox.plugins.netbox_scripts.validation', 'ERROR') as logged,
+            self.assertRaises(PermissionError),
+        ):
+            validate_revision(revision, job=self.job)
+
+        revision.refresh_from_db()
+        self.assertEqual(revision.status, RevisionStatusChoices.MATERIALIZED)
+        self.assertIsNone(revision.validation_job_id)
+        self.assertEqual(revision.last_validation_failure, f'PermissionError: {IO_REASON}')
+        self.assertEqual(
+            [record.getMessage() for record in logged.records],
+            [f'Could not validate revision {revision.pk} of Script Project {self.project.pk}.'],
+        )
+
+    def test_an_environment_import_failure_during_discovery_leaves_the_revision_retryable(self):
+        script_file = self.declare('deploy.py')
+        source = (
+            b'from netbox_scripts.scripts import Script\n\n\n'
+            b'class Deploy(Script):\n'
+            b'    pass\n\n\n'
+            b'def __getattr__(name):\n'
+            b'    import netaddr.absent_submodule\n'
+        )
+        revision = self.stage({'deploy.py': source})
+
+        with (
+            self.assertLogs('netbox.plugins.netbox_scripts.validation', 'WARNING') as logged,
+            self.assertRaises(ModuleNotFoundError) as raised,
+        ):
+            validate_revision(revision, job=self.job)
+
+        self.assertEqual(raised.exception.name, 'netaddr.absent_submodule')
+        message = (
+            f'Project code in deploy.py failed an import during validation of revision {revision.pk} of Script '
+            f"Project {self.project.pk}, leaving the revision retryable: No module named 'netaddr.absent_submodule'"
+        )
+        self.assertEqual([(record.levelname, record.getMessage()) for record in logged.records], [('WARNING', message)])
+        revision.refresh_from_db()
+        self.assertEqual(revision.status, RevisionStatusChoices.MATERIALIZED)
+        self.assertIsNone(revision.validation_job_id)
+        self.assertEqual(revision.validation_errors, [])
+        self.assertEqual(
+            revision.last_validation_failure, "ModuleNotFoundError: No module named 'netaddr.absent_submodule'"
+        )
+        script_file.refresh_from_db()
+        self.assertEqual(script_file.discovery_status, FileDiscoveryStatusChoices.PENDING)
+
+    def test_an_environment_import_failure_during_inspection_leaves_the_revision_retryable(self):
+        script_file = self.declare('deploy.py')
+        source = (
+            b'from netbox_scripts.scripts import Script\n\n\n'
+            b'class Lazy:\n'
+            b'    def __str__(self):\n'
+            b'        import netaddr.absent_submodule\n\n\n'
+            b'class Deploy(Script):\n'
+            b'    description = Lazy()\n'
+        )
+        revision = self.stage({'deploy.py': source})
+
+        with (
+            self.assertLogs('netbox.plugins.netbox_scripts.validation', 'WARNING') as logged,
+            self.assertRaises(ModuleNotFoundError) as raised,
+        ):
+            validate_revision(revision, job=self.job)
+
+        self.assertEqual(raised.exception.name, 'netaddr.absent_submodule')
+        message = (
+            f'Project code in deploy.py failed an import during validation of revision {revision.pk} of Script '
+            f"Project {self.project.pk}, leaving the revision retryable: No module named 'netaddr.absent_submodule'"
+        )
+        self.assertEqual([(record.levelname, record.getMessage()) for record in logged.records], [('WARNING', message)])
+        revision.refresh_from_db()
+        self.assertEqual(revision.status, RevisionStatusChoices.MATERIALIZED)
+        self.assertIsNone(revision.validation_job_id)
+        self.assertEqual(revision.validation_errors, [])
+        self.assertEqual(
+            revision.last_validation_failure, "ModuleNotFoundError: No module named 'netaddr.absent_submodule'"
+        )
+        script_file.refresh_from_db()
+        self.assertEqual(script_file.discovery_status, FileDiscoveryStatusChoices.PENDING)
+
+    def test_a_content_import_failure_during_discovery_is_an_invalid_verdict(self):
+        self.declare('deploy.py')
+        source = (
+            b'from netbox_scripts.scripts import Script\n\n\n'
+            b'class Deploy(Script):\n'
+            b'    pass\n\n\n'
+            b'def __getattr__(name):\n'
+            b'    from .helpers import tool\n'
+        )
+
+        with self.assertLogs('netbox.plugins.netbox_scripts.validation', 'ERROR') as logged:
+            result = validate_revision(self.stage({'deploy.py': source}), job=self.job)
+
+        self.assertEqual(result.status, RevisionStatusChoices.INVALID)
+        self.assertEqual([record['code'] for record in result.validation_errors], ['script_discovery_failed'])
+        self.assertIsInstance(logged.records[0].exc_info[1], ModuleNotFoundError)
+
+    def test_a_content_import_failure_during_inspection_is_an_invalid_verdict(self):
+        self.declare('deploy.py')
+        source = (
+            b'from netbox_scripts.scripts import Script\n\n\n'
+            b'class Lazy:\n'
+            b'    def __str__(self):\n'
+            b'        from .helpers import tool\n\n\n'
+            b'class Deploy(Script):\n'
+            b'    description = Lazy()\n'
+        )
+
+        with self.assertLogs('netbox.plugins.netbox_scripts.validation', 'ERROR') as logged:
+            result = validate_revision(self.stage({'deploy.py': source}), job=self.job)
+
+        self.assertEqual(result.status, RevisionStatusChoices.INVALID)
+        self.assertEqual([record['code'] for record in result.validation_errors], ['script_inspection_failed'])
+        self.assertIsInstance(logged.records[0].exc_info[1], ModuleNotFoundError)
+
+    def test_a_content_import_failure_under_a_shipped_name_during_discovery_is_an_invalid_verdict(self):
+        self.declare('deploy.py')
+        source = (
+            b'from netbox_scripts.scripts import Script\n\n\n'
+            b'class Deploy(Script):\n'
+            b'    pass\n\n\n'
+            b'def __getattr__(name):\n'
+            b'    import json.absent\n'
+        )
+
+        with self.assertLogs('netbox.plugins.netbox_scripts.validation', 'ERROR') as logged:
+            result = validate_revision(self.stage({'deploy.py': source, 'json.py': b''}), job=self.job)
+
+        self.assertEqual(result.status, RevisionStatusChoices.INVALID)
+        self.assertEqual([record['code'] for record in result.validation_errors], ['script_discovery_failed'])
+        self.assertEqual(logged.records[0].exc_info[1].name, 'json.absent')
+
+    def test_a_content_import_failure_under_a_shipped_name_during_inspection_is_an_invalid_verdict(self):
+        self.declare('deploy.py')
+        source = (
+            b'from netbox_scripts.scripts import Script\n\n\n'
+            b'class Lazy:\n'
+            b'    def __str__(self):\n'
+            b'        import json.absent\n\n\n'
+            b'class Deploy(Script):\n'
+            b'    description = Lazy()\n'
+        )
+
+        with self.assertLogs('netbox.plugins.netbox_scripts.validation', 'ERROR') as logged:
+            result = validate_revision(self.stage({'deploy.py': source, 'json.py': b''}), job=self.job)
+
+        self.assertEqual(result.status, RevisionStatusChoices.INVALID)
+        self.assertEqual([record['code'] for record in result.validation_errors], ['script_inspection_failed'])
+        self.assertEqual(logged.records[0].exc_info[1].name, 'json.absent')
+
+    def test_an_import_failure_with_a_non_string_name_during_discovery_is_an_invalid_verdict(self):
+        self.declare('deploy.py')
+        source = (
+            b'from netbox_scripts.scripts import Script\n\n\n'
+            b'class Deploy(Script):\n'
+            b'    pass\n\n\n'
+            b'def __getattr__(name):\n'
+            b"    raise ModuleNotFoundError('netaddr.absent_submodule', name=5)\n"
+        )
+
+        with self.assertLogs('netbox.plugins.netbox_scripts.validation', 'ERROR') as logged:
+            result = validate_revision(self.stage({'deploy.py': source}), job=self.job)
+
+        self.assertEqual(result.status, RevisionStatusChoices.INVALID)
+        self.assertEqual([record['code'] for record in result.validation_errors], ['script_discovery_failed'])
+        self.assertEqual(logged.records[0].exc_info[1].name, 5)
+
+    def test_a_keyboard_interrupt_during_discovery_escapes_and_releases_the_claim(self):
+        self.declare('deploy.py')
+        source = (
+            b'from netbox_scripts.scripts import Script\n\n\n'
+            b'class Deploy(Script):\n'
+            b'    pass\n\n\n'
+            b'def __getattr__(name):\n'
+            b'    raise KeyboardInterrupt()\n'
+        )
+        revision = self.stage({'deploy.py': source})
+
+        with self.assertRaises(KeyboardInterrupt):
+            validate_revision(revision, job=self.job)
+
+        revision.refresh_from_db()
+        self.assertEqual(revision.status, RevisionStatusChoices.MATERIALIZED)
+        self.assertIsNone(revision.validation_job_id)
+        self.assertEqual(revision.validation_errors, [])
+
+    def test_a_discovery_refusal_keeps_its_own_code(self):
+        self.declare('deploy.py')
+        source = (
+            b'from netbox_scripts.scripts import Script\n\n\n'
+            b'class Audit(Script):\n'
+            b'    def test_devices(self):\n'
+            b'        pass\n'
+        )
+
+        with self.assertNoLogs('netbox.plugins.netbox_scripts.validation', 'ERROR'):
+            result = validate_revision(self.stage({'deploy.py': source}), job=self.job)
+
+        self.assertEqual(result.status, RevisionStatusChoices.INVALID)
+        self.assertEqual([record['code'] for record in result.validation_errors], ['report_style'])
+
 
 class PublicationTestCase(ValidationTestMixin, TestCase):
     def test_a_valid_verdict_records_what_the_revision_publishes(self):
@@ -741,6 +1099,106 @@ class PublicationTestCase(ValidationTestMixin, TestCase):
         self.assertEqual(good.discovery_status, FileDiscoveryStatusChoices.DISCOVERED)
         self.assertEqual(bad.discovery_status, FileDiscoveryStatusChoices.FAILED)
 
+    def test_project_code_raising_during_inspection_is_an_invalid_verdict(self):
+        self.declare('deploy.py')
+        source = (
+            b'from netbox_scripts.scripts import Script\n\n\n'
+            b'class Loud:\n'
+            b'    def __str__(self):\n'
+            b"        raise RuntimeError('description')\n\n\n"
+            b'class Deploy(Script):\n'
+            b'    description = Loud()\n'
+        )
+        revision = self.stage({'deploy.py': source})
+
+        with self.assertLogs('netbox.plugins.netbox_scripts.validation', 'ERROR') as logged:
+            result = validate_revision(revision, job=self.job)
+
+        self.assertEqual(result.status, RevisionStatusChoices.INVALID)
+        self.assertEqual(result.discovered_scripts, [])
+        self.assertEqual(
+            result.validation_errors,
+            [
+                {
+                    'source_path': 'deploy.py',
+                    'code': 'script_inspection_failed',
+                    'message': (
+                        'An unexpected error occurred while inspecting "Deploy". Check the server logs for details.'
+                    ),
+                    'exception_type': None,
+                    'traceback': None,
+                }
+            ],
+        )
+        message = (
+            f'Project code in deploy.py raised during validation of revision {revision.pk} of Script Project '
+            f'{self.project.pk}.'
+        )
+        self.assertEqual([record.getMessage() for record in logged.records], [message])
+        self.assertEqual(repr(logged.records[0].exc_info[1]), "RuntimeError('description')")
+
+    def test_a_script_raising_during_inspection_leaves_its_neighbor_inspected(self):
+        self.declare('deploy.py')
+        source = (
+            b'from netbox_scripts.scripts import Script\n'
+            b'from netbox_scripts.scripts.variables import StringVar\n\n\n'
+            b'class Loud:\n'
+            b'    def __str__(self):\n'
+            b"        raise RuntimeError('description')\n\n\n"
+            b'class Alpha(Script):\n'
+            b'    description = Loud()\n\n\n'
+            b'class Beta(Script):\n'
+            b'    _commit = StringVar()\n'
+        )
+
+        with self.assertLogs('netbox.plugins.netbox_scripts.validation', 'ERROR'):
+            result = validate_revision(self.stage({'deploy.py': source}), job=self.job)
+
+        self.assertEqual(
+            [record['code'] for record in result.validation_errors],
+            ['script_inspection_failed', 'reserved_variable_name'],
+        )
+        self.assertIn('"Alpha"', result.validation_errors[0]['message'])
+
+    def test_an_io_error_while_the_run_form_is_built_is_an_invalid_verdict(self):
+        self.declare('deploy.py')
+        source = (
+            b'from netbox_scripts.scripts import Script\n\n\n'
+            b'class Deploy(Script):\n'
+            b'    def __init__(self, *args, **kwargs):\n'
+            b"        raise PermissionError(13, 'Permission denied', '/srv/netbox/private/settings.yaml')\n"
+        )
+
+        result = validate_revision(self.stage({'deploy.py': source}), job=self.job)
+
+        self.assertEqual(result.status, RevisionStatusChoices.INVALID)
+        self.assertEqual(
+            result.validation_errors,
+            [
+                {
+                    'source_path': 'deploy.py',
+                    'code': 'form_construction_failed',
+                    'message': 'The run form of "Deploy" could not be built.',
+                    'exception_type': None,
+                    'traceback': None,
+                }
+            ],
+        )
+
+    def test_an_import_error_while_the_run_form_is_built_is_an_invalid_verdict(self):
+        self.declare('deploy.py')
+        source = (
+            b'from netbox_scripts.scripts import Script\n\n\n'
+            b'class Deploy(Script):\n'
+            b'    def __init__(self, *args, **kwargs):\n'
+            b'        import netaddr.absent_submodule\n'
+        )
+
+        result = validate_revision(self.stage({'deploy.py': source}), job=self.job)
+
+        self.assertEqual(result.status, RevisionStatusChoices.INVALID)
+        self.assertEqual([record['code'] for record in result.validation_errors], ['form_construction_failed'])
+
     def test_an_environment_failure_leaves_the_publication_set_alone(self):
         self.declare('deploy.py')
         revision = self.stage({'deploy.py': b'import netaddr.absent_submodule\n'})
@@ -861,6 +1319,47 @@ class ZeroPublicationTestCase(ValidationTestMixin, TestCase):
 
         self.assertEqual(result.status, RevisionStatusChoices.VALID)
         self.assertEqual(result.validation_errors, [])
+
+    def test_project_code_raising_while_an_empty_module_is_explained_is_a_failure(self):
+        working = self.declare('deploy.py')
+        helpers = self.declare('helpers.py')
+        # Only the zero-publication diagnostic reads a non-Script class's __mro__.
+        source = (
+            b'class Opaque(type):\n'
+            b'    @property\n'
+            b'    def __mro__(cls):\n'
+            b"        raise RuntimeError('mro')\n\n\n"
+            b'class Helper(metaclass=Opaque):\n'
+            b'    pass\n'
+        )
+        revision = self.stage({'deploy.py': script_source('Deploy'), 'helpers.py': source})
+
+        with self.assertLogs('netbox.plugins.netbox_scripts.validation', 'ERROR') as logged:
+            result = validate_revision(revision, job=self.job)
+
+        self.assertEqual(result.status, RevisionStatusChoices.INVALID)
+        self.assertEqual(
+            result.validation_errors,
+            [
+                {
+                    'source_path': 'helpers.py',
+                    'code': 'script_discovery_failed',
+                    'message': DISCOVERY_REASON,
+                    'exception_type': None,
+                    'traceback': None,
+                }
+            ],
+        )
+        message = (
+            f'Project code in helpers.py raised during validation of revision {revision.pk} of Script Project '
+            f'{self.project.pk}.'
+        )
+        self.assertEqual([record.getMessage() for record in logged.records], [message])
+        working.refresh_from_db()
+        helpers.refresh_from_db()
+        self.assertEqual(working.discovery_status, FileDiscoveryStatusChoices.DISCOVERED)
+        self.assertEqual(helpers.discovery_status, FileDiscoveryStatusChoices.FAILED)
+        self.assertEqual(helpers.discovery_error, DISCOVERY_REASON)
 
 
 class ClassificationTestCase(TestCase):
@@ -1057,6 +1556,26 @@ class RevisionValidationJobTestCase(ValidationTestMixin, TestCase):
         self.project.delete()
         cleanup = Job.objects.get(name=ProjectStorageCleanupJob.name)
         ProjectStorageCleanupJob(cleanup).run(**cleanup.data)
+
+    def assert_an_invalid_verdict_keeps_runtime_identities_out_of_the_job(self, source):
+        script_file = self.declare('deploy.py')
+        storage_key = str(self.project.storage_key)
+        revision = self.stage({'deploy.py': source})
+
+        with self.assertLogs('netbox.plugins.netbox_scripts.validation', 'ERROR') as logged:
+            job = RevisionValidationJob.enqueue(immediate=True, revision_pk=revision.pk)
+
+        job.refresh_from_db()
+        revision.refresh_from_db()
+        script_file.refresh_from_db()
+        self.assertEqual(job.status, JobStatusChoices.STATUS_COMPLETED)
+        self.assertEqual(revision.status, RevisionStatusChoices.INVALID)
+        job_log = '\n'.join(entry['message'] for entry in job.log_entries)
+        self.assertIn('The revision is invalid, 1 problem(s) recorded.', job_log)
+        persisted = '\n'.join((job_log, job.error, json.dumps(revision.validation_errors), script_file.discovery_error))
+        for identity in (storage_key, uuid.UUID(storage_key).hex, revision.digest, str(self.cache_root), PRIVATE_ROOT):
+            self.assertNotIn(identity, persisted)
+        self.assertIn(str(self.cache_root), str(logged.records[0].exc_info[1]))
 
     def test_an_immediate_enqueue_validates_the_revision(self):
         script_file = self.declare('deploy.py')
@@ -1393,6 +1912,62 @@ class RevisionValidationJobTestCase(ValidationTestMixin, TestCase):
         revision.refresh_from_db()
         self.assertEqual(revision.status, RevisionStatusChoices.MATERIALIZED)
 
+    def test_an_environment_import_failure_during_discovery_fails_the_job_and_releases_the_claim(self):
+        self.declare('deploy.py')
+        storage_key = str(self.project.storage_key)
+        source = (
+            b'from netbox_scripts.scripts import Script\n\n\n'
+            b'class Deploy(Script):\n'
+            b'    pass\n\n\n'
+            b'def __getattr__(name):\n'
+            b'    import netaddr.absent_submodule\n'
+        )
+        revision = self.stage({'deploy.py': source})
+
+        with self.assertLogs('netbox.plugins.netbox_scripts.validation', 'WARNING'):
+            job = RevisionValidationJob.enqueue(immediate=True, revision_pk=revision.pk)
+
+        job.refresh_from_db()
+        revision.refresh_from_db()
+        self.assertEqual(job.status, JobStatusChoices.STATUS_FAILED)
+        self.assertEqual(revision.status, RevisionStatusChoices.MATERIALIZED)
+        self.assertIsNone(revision.validation_job_id)
+        job_log = '\n'.join(entry['message'] for entry in job.log_entries)
+        self.assertIn(
+            "Revision validation could not complete and needs another run: No module named 'netaddr.absent_submodule'",
+            job_log,
+        )
+        self.assertNotIn('Traceback', job_log)
+        persisted = '\n'.join((job_log, job.error, revision.last_validation_failure))
+        for identity in (storage_key, uuid.UUID(storage_key).hex, revision.digest, str(self.cache_root), PRIVATE_ROOT):
+            self.assertNotIn(identity, persisted)
+
+    def test_an_environment_import_failure_during_discovery_keeps_runtime_identities_out_of_the_job(self):
+        self.declare('deploy.py')
+        storage_key = str(self.project.storage_key)
+        source = (
+            b'from netbox_scripts.scripts import Script\n\n\n'
+            b'class Deploy(Script):\n'
+            b'    pass\n\n\n'
+            b'def __getattr__(name):\n'
+            b"    raise ModuleNotFoundError(__file__, name='netaddr.absent_submodule')\n"
+        )
+        revision = self.stage({'deploy.py': source})
+
+        with self.assertLogs('netbox.plugins.netbox_scripts.validation', 'WARNING'):
+            job = RevisionValidationJob.enqueue(immediate=True, revision_pk=revision.pk)
+
+        job.refresh_from_db()
+        revision.refresh_from_db()
+        self.assertEqual(job.status, JobStatusChoices.STATUS_FAILED)
+        self.assertEqual(job.error, '')
+        self.assertEqual(revision.status, RevisionStatusChoices.MATERIALIZED)
+        self.assertEqual(revision.last_validation_failure, 'ModuleNotFoundError: deploy.py')
+        job_log = '\n'.join(entry['message'] for entry in job.log_entries)
+        self.assertIn('Revision validation could not complete and needs another run: deploy.py', job_log)
+        for identity in (storage_key, uuid.UUID(storage_key).hex, revision.digest, str(self.cache_root), PRIVATE_ROOT):
+            self.assertNotIn(identity, job_log)
+
     def test_a_storage_failure_reaches_the_job_log_as_a_fixed_reason(self):
         self.declare('deploy.py')
         revision = self.stage(SCRIPT_FILES)
@@ -1468,6 +2043,27 @@ class RevisionValidationJobTestCase(ValidationTestMixin, TestCase):
         revision.refresh_from_db()
         self.assertEqual(job.status, JobStatusChoices.STATUS_COMPLETED)
         self.assertEqual(revision.status, RevisionStatusChoices.VALID)
+
+    def test_project_code_raising_during_discovery_keeps_runtime_identities_out_of_the_job(self):
+        source = (
+            b'from netbox_scripts.scripts import Script\n\n\n'
+            b'class Deploy(Script):\n'
+            b'    pass\n\n\n'
+            b'def __getattr__(name):\n'
+            b'    raise RuntimeError(__file__)\n'
+        )
+        self.assert_an_invalid_verdict_keeps_runtime_identities_out_of_the_job(source)
+
+    def test_project_code_raising_during_inspection_keeps_runtime_identities_out_of_the_job(self):
+        source = (
+            b'from netbox_scripts.scripts import Script\n\n\n'
+            b'class Loud:\n'
+            b'    def __str__(self):\n'
+            b'        raise RuntimeError(__file__)\n\n\n'
+            b'class Deploy(Script):\n'
+            b'    description = Loud()\n'
+        )
+        self.assert_an_invalid_verdict_keeps_runtime_identities_out_of_the_job(source)
 
     def test_a_non_timeout_error_from_validation_escapes_unchanged(self):
         revision = self.stage(SCRIPT_FILES)

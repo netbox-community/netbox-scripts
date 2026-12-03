@@ -196,6 +196,19 @@ variable in a fieldset or an overlong display name makes the revision invalid.
 The results are recorded on the revision as its
 [published Scripts](models/scriptprojectrevision.md).
 
+Validation also runs Project code after import, when discovery reads a module,
+for example through a module-level `__getattr__()`, and when validation reads a
+Script's variables and attributes, such as its description. An exception such
+as `RuntimeError` or `SystemExit` raised there makes the revision invalid. The
+validation error and the Script File then show a fixed message, and the server
+log keeps the original error with its traceback under the
+`netbox.plugins.netbox_scripts.validation` logger. An `OSError` raised there
+counts as a host I/O failure and leaves the revision retryable, as does a
+timeout. Import errors raised during discovery or inspection follow the same
+classification as import-time errors. When one leaves the revision retryable,
+a warning under the same logger names the Script File. An `OSError` or
+`ImportError` raised during run form construction makes the revision invalid.
+
 Stored validation errors and validation Job logs use Project-relative paths
 instead of internal runtime names, storage identities and cache paths.
 Ownership and the validation lease are described on the

@@ -514,7 +514,7 @@ class RevisionValidationJob(JobRunner):
             if revision.status not in VERDICT_REVISION_STATUSES:
                 self.logger.error(str(error))
                 raise JobFailed() from error
-        except (ScriptFileImportError, StorageError, OSError) as error:
+        except (ScriptFileImportError, ModuleNotFoundError, StorageError, OSError) as error:
             # A deleted project's cleanup job can reclaim the stored tree before this run reads it.
             if not ScriptProjectRevision.objects.filter(pk=revision_pk).exists():
                 self.logger.info(

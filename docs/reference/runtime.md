@@ -104,8 +104,9 @@ before anyone requests a run.
 
 - Do not access the network, database or filesystem at import time.
 - Do not start threads or processes at import time.
-- Exceptions raised by Project code during import, including `SystemExit`,
-  make the revision invalid. See the classification rules below.
+- Exceptions such as `RuntimeError` and `SystemExit` raised by Project code
+  during import make the revision invalid. An unhandled `OSError` leaves
+  the revision retryable instead. See the classification rules below.
 
 Put operational work in `run()` so it happens during Script execution, not
 while a form is prepared or source is validated.
@@ -117,16 +118,18 @@ discovery. It takes a `materialized` revision to `valid` or `invalid`, unless
 an environment failure or a timeout prevents a verdict.
 
 **Content errors produce an `invalid` verdict.** These include syntax errors,
-missing revision modules, exceptions raised by Project code during import,
-unimportable declared paths, publication conflicts, declared files absent from
-the manifest and native extension modules a revision holds from an earlier
-release.
+missing revision modules, exceptions such as `RuntimeError` and `SystemExit`
+raised by Project code during import, unimportable declared paths,
+publication conflicts, declared files absent from the manifest and native
+extension modules a revision holds from an earlier release.
 
 **Environment failures leave the revision retryable.** Storage, cache, host
 I/O and recoverable import failures return it to `materialized` and fail the
-validation Job without recording a verdict. Not every import failure is an
-environment failure: a module name the interpreter cannot resolve is treated
-as a content error. This includes an uninstalled distribution and
+validation Job without recording a verdict. An unhandled `OSError` during
+import, such as a `FileNotFoundError` from reading a missing file, counts as a
+host I/O failure, even when Project code raises it. Not every import failure
+is an environment failure: a module name the interpreter cannot resolve is
+treated as a content error. This includes an uninstalled distribution and
 `import helpers` when the intended file is the Project's own `helpers.py`.
 Use a relative import for Project-local modules.
 

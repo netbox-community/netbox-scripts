@@ -51,6 +51,15 @@ RETRYABLE_REVISION_STATUSES = ('staging', 'storage_failed')
 # A digest is recorded before the write completes, so these carry one while the store holds nothing.
 UNSTORED_REVISION_STATUSES = ('staging', 'storage_failed')
 
+# Severity order of the Script log levels, mirroring LogLevelChoices, for filtering a run's log.
+LOG_LEVEL_RANK = {
+    'debug': 0,
+    'info': 1,
+    'success': 2,
+    'warning': 3,
+    'failure': 4,
+}
+
 # A revision records why a validation could not reach a verdict, and that text reaches an operator
 # through a refusal rendered on a page, so it is bounded rather than allowed to hold a traceback.
 MAX_VALIDATION_FAILURE_LENGTH = 500

@@ -10,6 +10,7 @@ from django.utils.translation import gettext_lazy as _
 
 from core.choices import JobNotificationChoices, JobStatusChoices
 
+from ...constants import LOG_LEVEL_RANK
 from ...execution import LOAD_FAILURES, ScriptNotExecutableError, build_attribution_request, script_class_context
 from ...inputs import summarize_inputs
 from ...jobs import NetBoxScriptJob
@@ -173,7 +174,7 @@ class Command(BaseCommand):
 
     def report(self, job, threshold):
         """Print the run's log entries at or above the requested level."""
-        ranks = LogLevelChoices.SYSTEM_LEVELS
+        ranks = LOG_LEVEL_RANK
         minimum = ranks.get(threshold, ranks[LogLevelChoices.LOG_INFO])
         for entry in (job.data or {}).get('log') or []:
             status = entry.get('status') or ''

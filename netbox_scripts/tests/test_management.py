@@ -92,6 +92,22 @@ class RunCustomScriptCommandTestCase(ScriptJobTestMixin, TestCase):
 
         self.assertNotIn('The tag was created.', printed)
 
+    def test_the_success_level_leaves_info_entries_out(self):
+        source = (
+            b'from netbox_scripts.scripts import Script\n\n\n'
+            b'class LogLevels(Script):\n'
+            b'    def run(self, data, commit):\n'
+            b"        self.log_debug('A debug line')\n"
+            b"        self.log_info('An info line')\n"
+            b"        self.log_success('A success line')\n"
+            b"        self.log_warning('A warning line')\n"
+        )
+        self.publish({'deploy.py': source})
+
+        printed = self.run_command('deploy.LogLevels', commit=True, loglevel='success')
+
+        self.assertEqual(printed.splitlines(), ['[success] A success line', '[warning] A warning line'])
+
     def test_a_script_that_raises_fails_the_command(self):
         self.publish({'deploy.py': RAISES})
 

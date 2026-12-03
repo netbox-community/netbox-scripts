@@ -501,7 +501,7 @@ def _cancel_schedules(run, captured):
             continue
         job = Job.objects.filter(pk=entry['job_pk']).first()
         if job is None:
-            # Taken by a worker, so deleting its row must not make it replayable.
+            # An outcome an earlier pass recorded for a worker's run survives the row's deletion.
             entry['cancellation'] = 'executed' if entry.get('cancellation') in ('executed', 'running') else 'vanished'
             continue
         if entry.get('cancellation') == 'cancelling' and job.status not in legacy_source.cancellable_statuses():

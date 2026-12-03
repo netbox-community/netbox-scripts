@@ -574,7 +574,7 @@ class CutoverTestCase(RQQueueTestMixin, TestCase):
         unrecorded = self.legacy_job(task_kwargs={})
         cutover._capture(self.migration)
         entries = {entry['job_pk']: entry for entry in self.migration.journal['schedules']}
-        # Never seen running, so it stays on the replay side.
+        # Interrupted mid-cancellation, before any outcome was recorded.
         entries[interrupted.pk]['cancellation'] = 'cancelling'
         self.migration.save(update_fields=('journal',))
         Job.objects.filter(pk__in=[interrupted.pk, unrecorded.pk]).delete()

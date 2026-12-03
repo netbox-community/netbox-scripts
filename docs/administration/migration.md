@@ -77,8 +77,10 @@ RQ's scheduler can still queue a task it fetched just before cancellation.
 NetBox does not start its failed Job, and the reference pass considers the run
 for replay. The pass holds back a replacement if it finds the original started,
 or requeued and waiting again. It checks once, so a run requeued after that
-check can execute on both sides. If the original Job row is missing at that
-check, the pass also considers the run for replay.
+check can execute on both sides. If the cancelled Job's row is missing at that
+check, the pass also considers the run for replay. A run whose Job was deleted
+before cutover could confirm its cancellation is not recreated, even if the Job
+reappears later.
 
 This depends on every worker running the NetBox release this plugin requires.
 Restart all workers after upgrading NetBox, because a worker started before the
@@ -498,12 +500,12 @@ running the reference pass finishes that Job first, but replayed runs do not
 wait for the maintenance window to end.
 
 Runs recorded as already executing or executed are not automatically
-recreated. Review their outcome. Before arranging a recurring schedule by hand,
-check [Recurring successors](#recurring-successors). Re-entering cutover may
-already have captured the next occurrence. A cancelled run found to have
-started or been requeued is also held back. The same check applies when a
-Job reappears after cutover found it missing. A Job deleted while its run
-executes can reappear when the run ends. See
+recreated, and neither is a run whose Job was deleted before cutover could
+confirm its cancellation, since it may have run. Review their outcome. Before
+arranging a recurring schedule by hand, check
+[Recurring successors](#recurring-successors). Re-entering cutover may already
+have captured the next occurrence. A cancelled run found to have started or been
+requeued is also held back. See
 [Cancellation and replay limits](#cancellation-and-replay-limits) for the
 limits of that check.
 
@@ -522,9 +524,10 @@ revision keeps its own message.
 **Permanently skipped** means migration will not retry the item, not that you
 cannot resolve it manually. Examples include classes absent from the captured
 map, module-level references, constrained permissions, overdue one-shot runs,
-invalid input, selected objects the owner cannot view, input the cutover could
-not record and deleted or deactivated recorded owners. Review the warnings
-separately. These items do not all keep migration open.
+invalid input, selected objects the owner cannot view, runs whose Job was
+deleted before cutover could confirm their cancellation, input the cutover
+could not record and deleted or deactivated recorded owners. Review the
+warnings separately. These items do not all keep migration open.
 
 Retained built-in rows may lose their pages when NetBox removes the feature.
 Export or reconcile history you need before that upgrade. Retaining rows does
@@ -607,8 +610,9 @@ retry, and a requeued run can execute after its cancellation. Check existing
 work before retrying. See [Cancellation and replay limits](#cancellation-and-replay-limits).
 
 Replay uses recorded cancellation outcomes and each Job's state when the
-reference pass runs. It is not exactly once: a run requeued after that check,
-or one that ran and whose Job row is missing at that check, is not detected.
+reference pass runs. It is not exactly once: a cancelled run requeued after that
+check, or one that ran after a requeue and whose Job row is missing at that
+check, is not detected.
 Keep the maintenance window and review results even when cutover reports
 completion.
 

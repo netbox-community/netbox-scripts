@@ -173,9 +173,8 @@ class ScriptProjectStatePanel(ObjectAttributesPanel):
     """
     The revision whose tree is a project's source right now (detail view, right column).
 
-    Every field reads off current_revision, which is the active revision or, when none is
-    active, the newest one holding stored content. Earlier revisions are the Revisions tab's
-    business, and the manifest, digests, and lease owner stay out of both.
+    All fields are read from current_revision. Revision history is available
+    on the Revisions tab.
     """
 
     title = _('Current revision')

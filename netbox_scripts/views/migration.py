@@ -119,8 +119,6 @@ def _migration_rows(request, inventory_job, staging_job):
             'name': name,
             'project': (project := projects.get(project_key)),
             'project_exists': project_key in existing_keys,
-            # What the project's tree is right now: the active revision, or the newest stored
-            # one for a project that has not activated anything yet.
             'revision': (project.active_revision or newest.get(project.pk)) if project is not None else None,
         }
         for key, name, project_key in rows
@@ -129,8 +127,7 @@ def _migration_rows(request, inventory_job, staging_job):
 
 def _newest_stored_revisions(projects):
     """Return the newest revision holding content for each project, keyed by project."""
-    # One query for every row. ScriptProject.current_revision answers this per instance,
-    # so reading it from the template would cost one query per Project the page lists.
+    # One query for all rows. Unlike ScriptProject.current_revision, it ignores the accepted source.
     newest = {}
     stored = ScriptProjectRevision.objects.filter(
         project__in=[project.pk for project in projects], digest__isnull=False

@@ -247,7 +247,7 @@ def _activate_project(project):
     # Accepted order, not creation order: staging identical content reuses an older revision.
     source = project.latest_stored_revision()
     accepted = source if source is not None and source.status == RevisionStatusChoices.VALID else None
-    # The pointer field, not the current_revision property, which falls back to the newest attempt
+    # The pointer field, not the current_revision property, which falls back to a stored revision
     # and would report an unactivated project as though it were serving.
     if project.active_revision_id is not None:
         if accepted is not None:

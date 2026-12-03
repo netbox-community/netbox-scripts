@@ -226,13 +226,14 @@ def classify_script_file_error(error, *, revision_prefix, revision_modules=froze
 
     The loader chains the original exception, so the cause is what gets judged. Content
     means the revision itself can never import: bad syntax, a reference to a revision
-    module that does not exist, or project code raising at import time. Environment means
-    the process could not give the revision a fair try, and the test for it is whether a
-    later run on a repaired host could reach a different answer: backend or cache trouble,
-    host I/O failure, or a name this interpreter can resolve whose import still failed. A
-    name it cannot resolve at all fails the same way on every retry, so it is content. A
-    missing cause is the loader's own manifest-membership refusal, which is content by
-    construction.
+    module that does not exist, or project code raising an exception such as RuntimeError
+    or SystemExit at import time. Environment means the process could not give the
+    revision a fair try, and the test for it is whether a later run on a repaired host
+    could reach a different answer: backend or cache trouble, host I/O failure, or a name
+    this interpreter can resolve whose import still failed. An OSError counts as host I/O
+    even when project code raised it. A name it cannot resolve at all fails the same way
+    on every retry, so it is content. A missing cause is the loader's own
+    manifest-membership refusal, which is content by construction.
 
     revision_modules names the top-level modules the revision's own tree ships, which is what
     separates an author's absolute import of their own helper from a distribution this host

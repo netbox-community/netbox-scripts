@@ -331,14 +331,15 @@ def log_rows(job, threshold):
     """
     Return one run's Script log entries as table rows, dropping anything below the given level.
 
-    An unrecognised threshold falls back to info.
+    Unrecognised thresholds and log statuses are treated as Info when filtering.
     """
     ranks = LOG_LEVEL_RANK
     entries = (job.data or {}).get('log') or []
-    minimum = ranks.get(threshold, ranks[LogLevelChoices.LOG_INFO])
+    info_rank = ranks[LogLevelChoices.LOG_INFO]
+    minimum = ranks.get(threshold, info_rank)
     rows = []
     for entry in entries:
-        if ranks.get(entry.get('status'), minimum) < minimum:
+        if ranks.get(entry.get('status'), info_rank) < minimum:
             continue
         rows.append(
             {

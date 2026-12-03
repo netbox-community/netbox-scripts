@@ -634,6 +634,34 @@ class MigrationTriggerTestCase(ObjectPermissionTestMixin, TestCase):
         self.assertEqual(body.count('No stored revision'), 1)
         self.assertEqual(body.count('Not staged'), 1)
 
+    def test_a_newer_unstored_revision_does_not_replace_the_stored_one(self):
+        self.grant('add', 'view')
+        self.grant_job_view()
+        project, stored = self.staged(RevisionStatusChoices.INVALID)
+        ScriptProjectRevision.objects.create(
+            project=project, digest='a' * 64, status=RevisionStatusChoices.STORAGE_FAILED
+        )
+        ScriptProjectRevision.objects.create(project=project, digest='b' * 64, status=RevisionStatusChoices.STAGING)
+
+        rows = self.client.get(self.url('migration')).context['rows']
+
+        self.assertEqual([row['revision'] for row in rows], [stored])
+
+    def test_a_project_holding_only_unstored_revisions_shows_no_stored_revision(self):
+        self.grant('add', 'view')
+        self.grant_job_view()
+        project = ScriptProject.objects.create(name='Unstored Project', key='unstored-project')
+        ScriptProjectRevision.objects.create(
+            project=project, digest='a' * 64, status=RevisionStatusChoices.STORAGE_FAILED
+        )
+        ScriptProjectRevision.objects.create(project=project, digest='b' * 64, status=RevisionStatusChoices.STAGING)
+        self.inventoried(project.key)
+
+        response = self.client.get(self.url('migration'))
+
+        self.assertEqual([row['revision'] for row in response.context['rows']], [None])
+        self.assertEqual(response.content.decode().count('No stored revision'), 1)
+
     def test_a_constrained_view_grant_hides_only_the_projects_it_excludes(self):
         self.grant('add')
         self.grant('view', constraints={'key': 'visible-project'})

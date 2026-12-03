@@ -12,7 +12,7 @@ from utilities.permissions import get_permission_for_model
 from utilities.views import ContentTypePermissionRequiredMixin, register_model_view
 
 from ..choices import MigrationStateChoices, ProjectSourceTypeChoices
-from ..constants import MIGRATION_GUIDE_URL
+from ..constants import MIGRATION_GUIDE_URL, UNSTORED_REVISION_STATUSES
 from ..forms import MigrationCutoverForm
 from ..jobs import (
     MigrationActivationJob,
@@ -129,9 +129,11 @@ def _newest_stored_revisions(projects):
     """Return the newest revision holding content for each project, keyed by project."""
     # One query for all rows. Unlike ScriptProject.current_revision, it ignores the accepted source.
     newest = {}
-    stored = ScriptProjectRevision.objects.filter(
-        project__in=[project.pk for project in projects], digest__isnull=False
-    ).order_by('project_id', '-created')
+    stored = (
+        ScriptProjectRevision.objects.filter(project__in=[project.pk for project in projects], digest__isnull=False)
+        .exclude(status__in=UNSTORED_REVISION_STATUSES)
+        .order_by('project_id', '-created')
+    )
     for revision in stored:
         newest.setdefault(revision.project_id, revision)
     return newest

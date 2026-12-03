@@ -8,7 +8,7 @@ template carries the breadcrumbs and the completed-step table.
 
 Context:
   - steps: One {name, completed, ...} per completed step, oldest first
-  - warnings: Every warning the passes recorded on the run, in the order they were raised
+  - warnings: Migration warnings visible to the user, in the order they were raised
 {% endcomment %}
 {% block breadcrumbs %}
   {# The default breadcrumb reverses this model's list route, which a run deliberately has none of. #}

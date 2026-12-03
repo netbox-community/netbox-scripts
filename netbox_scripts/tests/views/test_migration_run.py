@@ -1,5 +1,6 @@
 from django.urls import reverse
 
+from core.models import Job
 from netbox_scripts.choices import MigrationStateChoices
 from netbox_scripts.models import MigrationRun, ScriptProject
 from netbox_scripts.tests.plugin_testing import ObjectPermissionTestMixin
@@ -18,8 +19,8 @@ class MigrationRunViewTestCase(ObjectPermissionTestMixin, TestCase):
             plugin_version='0.0.1',
         )
 
-    def grant(self, *actions):
-        return super().grant(ScriptProject, *actions)
+    def grant(self, *actions, constraints=None):
+        return super().grant(ScriptProject, *actions, constraints=constraints)
 
     def url(self):
         return reverse('plugins:netbox_scripts:migrationrun', args=[self.migration.pk])
@@ -97,13 +98,38 @@ class MigrationRunViewTestCase(ObjectPermissionTestMixin, TestCase):
 
         self.assertIn('Not started', body)
 
-    def test_the_recorded_warnings_are_rendered(self):
-        # The one place outstanding work is gathered, where only the per-pass Job log showed it.
+    def test_the_recorded_warnings_are_rendered_with_a_constrained_migrate_grant(self):
         self.grant('add')
-        self.migration.warnings = ['Permission "built-in scripts" was left withdrawn.']
-        self.migration.save(update_fields=('warnings',))
+        self.grant('migrate', constraints={'key': 'no-such-project'})
+        # The constraint excludes this Project, so a per-Project gate would hide the warnings.
+        ScriptProject.objects.create(name='Other Project', key='other-project')
+        self.migration.record_warnings(['Permission "built-in scripts" was left withdrawn.'])
 
-        body = self.client.get(self.migration.get_absolute_url()).content.decode()
+        response = self.client.get(self.url())
 
-        self.assertIn('built-in scripts', body)
-        self.assertIn('Outstanding after this migration', body)
+        self.assertContains(response, 'built-in scripts')
+        self.assertContains(response, 'Outstanding after this migration')
+
+    def test_the_recorded_warnings_are_withheld_with_only_the_add_permission(self):
+        self.grant('add')
+        self.migration.record_step('recreate_schedules')
+        self.migration.record_warnings(['Permission "built-in scripts" was left withdrawn.'])
+
+        response = self.client.get(self.url())
+
+        self.assertContains(response, 'recreate_schedules')
+        self.assertNotContains(response, 'built-in scripts')
+        self.assertNotContains(response, 'Outstanding after this migration')
+
+    def test_the_recorded_warnings_are_withheld_from_a_job_viewer_without_migrate(self):
+        self.grant('add')
+        # Job view already shows each pass's own warnings in that pass's log.
+        super().grant(Job, 'view')
+        self.migration.record_step('recreate_schedules')
+        self.migration.record_warnings(['Permission "built-in scripts" was left withdrawn.'])
+
+        response = self.client.get(self.url())
+
+        self.assertContains(response, 'recreate_schedules')
+        self.assertNotContains(response, 'built-in scripts')
+        self.assertNotContains(response, 'Outstanding after this migration')

@@ -349,15 +349,16 @@ class MigrationRunView(generic.ObjectView):
         return self.request.user.has_perm(self.get_required_permission())
 
     def get_extra_context(self, request, instance):
-        """Supply the completed steps and every warning the passes recorded."""
+        """Supply completed steps and migration warnings visible to the user."""
         steps = instance.journal.get('steps', {})
+        # Migration is installation-wide, so access to its warnings ignores Project constraints.
+        may_migrate = request.user.has_perm(get_permission_for_model(ScriptProject, 'migrate'))
         return {
             'steps': sorted(
                 ({'name': name, **detail} for name, detail in steps.items()),
                 key=lambda step: step.get('completed') or '',
             ),
-            # The one place outstanding work is gathered: a Job log is per pass and scrolls away.
-            'warnings': instance.warnings,
+            'warnings': instance.warnings if may_migrate else [],
         }
 
 

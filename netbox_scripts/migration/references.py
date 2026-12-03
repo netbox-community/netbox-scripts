@@ -295,8 +295,8 @@ def recreate_schedules(run):
     for entry in run.journal.get('schedules', []):
         if str(entry['job_pk']) in recreated:
             continue
-        # Matched by outcome rather than inverted: 'vanished' and a journal recording none at all
-        # can still replay. Skipped rather than outstanding, or the step could never end.
+        # Matched by outcome rather than inverted: a journal recording none at all can still replay.
+        # Skipped rather than outstanding, or the step could never end.
         if entry.get('cancellation') in ('executed', 'running'):
             counts['skipped'] += 1
             run.record_warnings(
@@ -310,8 +310,20 @@ def recreate_schedules(run):
                 ]
             )
             continue
-        # Vanished too: a worker's Job.terminate() saves its whole copy, restoring a Job deleted while it ran.
-        if entry.get('cancellation') in ('cancelled', 'vanished'):
+        # Deleted before the cutover could confirm its cancellation, so nothing reliably shows whether it ran.
+        if entry.get('cancellation') == 'vanished':
+            counts['skipped'] += 1
+            run.record_warnings(
+                [
+                    _(
+                        'Schedule "{name}" (Job {pk}) has not been recreated because its Job was deleted before the '
+                        'cutover could confirm its cancellation. Check its execution outcome and any recurring '
+                        'successor before running or scheduling it again.'
+                    ).format(pk=entry['job_pk'], name=entry['name'])
+                ]
+            )
+            continue
+        if entry.get('cancellation') == 'cancelled':
             # By key alone: the history pass may already have moved this row to the Script.
             changed = Job.objects.filter(pk=entry['job_pk']).exclude(
                 status=JobStatusChoices.STATUS_FAILED, started__isnull=True
@@ -319,18 +331,14 @@ def recreate_schedules(run):
             # NetBox never starts the failed, unstarted row the cutover left, so any other state may mean a run.
             if changed.exists():
                 counts['skipped'] += 1
-                if entry['cancellation'] == 'cancelled':
-                    message = _(
-                        'Schedule "{name}" (Job {pk}) changed after cancellation and has not been recreated. '
-                        'Check its execution history and any recurring successor before scheduling it again.'
-                    )
-                else:
-                    message = _(
-                        'Schedule "{name}" (Job {pk}) reappeared after the cutover found it missing and has not '
-                        'been recreated. Check its execution history and any recurring successor before '
-                        'scheduling it again.'
-                    )
-                run.record_warnings([message.format(pk=entry['job_pk'], name=entry['name'])])
+                run.record_warnings(
+                    [
+                        _(
+                            'Schedule "{name}" (Job {pk}) changed after cancellation and has not been recreated. '
+                            'Check its execution history and any recurring successor before scheduling it again.'
+                        ).format(pk=entry['job_pk'], name=entry['name'])
+                    ]
+                )
                 continue
         # By type too: a module key can equal a Script's, so a bare lookup can hit the wrong row.
         if entry.get('legacy_object_type') != 'extras.script':

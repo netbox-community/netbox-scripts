@@ -942,19 +942,65 @@ class RecreateSchedulesTestCase(LegacyJobMixin, TestCase):
         # Counting it outstanding instead would leave this step, and the whole migration, open.
         self.assertTrue(self.migration.step_done(references.SCHEDULES_STEP))
 
-    def test_an_occurrence_whose_row_vanished_is_still_recreated(self):
-        # With no row to check, nothing shows that it ran.
+    def test_an_occurrence_whose_row_vanished_is_held_back(self):
         job = self.legacy_schedule(scheduled=self.future())
         self.cross_over()
         Job.objects.filter(pk=job.pk).delete()
         self.migration.journal['schedules'][0]['cancellation'] = 'vanished'
         self.migration.save(update_fields=('journal',))
 
-        counts = references.recreate_schedules(self.migration)
+        counts, warnings = self.warnings_added(references.recreate_schedules, self.migration)
 
-        self.assertEqual(counts['recreated'], 1)
+        self.assertEqual(counts['recreated'], 0)
+        self.assertEqual(counts['skipped'], 1)
+        self.assertEqual(counts['outstanding'], 0)
+        self.assertFalse(self.new_jobs().exists())
+        self.assertEqual(
+            warnings,
+            [
+                (
+                    f'Schedule "Deploy" (Job {job.pk}) has not been recreated because its Job was deleted before the '
+                    'cutover could confirm its cancellation. Check its execution outcome and any recurring successor '
+                    'before running or scheduling it again.'
+                )
+            ],
+        )
+        self.migration.refresh_from_db()
+        self.assertTrue(self.migration.step_done(references.SCHEDULES_STEP))
 
-    def test_a_vanished_run_whose_job_returns_is_held_back(self):
+    def test_a_vanished_occurrence_already_recreated_is_left_alone(self):
+        # Earlier versions replayed a vanished run, so their journal can already map one.
+        job = self.legacy_schedule(scheduled=self.future())
+        self.cross_over()
+        Job.objects.filter(pk=job.pk).delete()
+        self.migration.journal['schedules'][0]['cancellation'] = 'vanished'
+        self.migration.journal['recreated_schedules'] = {str(job.pk): 999999}
+        self.migration.save(update_fields=('journal',))
+
+        counts, warnings = self.warnings_added(references.recreate_schedules, self.migration)
+
+        self.assertEqual(counts, {'recreated': 0, 'skipped': 0, 'shifted': 0, 'outstanding': 0})
+        self.assertEqual(warnings, [])
+        self.migration.refresh_from_db()
+        self.assertEqual(self.migration.journal['recreated_schedules'], {str(job.pk): 999999})
+
+    def test_a_vanished_occurrence_with_a_failed_unstarted_row_is_held_back(self):
+        job = self.legacy_schedule(scheduled=self.future())
+        self.cross_over()
+        self.migration.journal['schedules'][0]['cancellation'] = 'vanished'
+        self.migration.save(update_fields=('journal',))
+        # Failed and unstarted, the state a cancelled run still replays from.
+        self.assertTrue(
+            Job.objects.filter(pk=job.pk, status=JobStatusChoices.STATUS_FAILED, started__isnull=True).exists()
+        )
+
+        counts, warnings = self.warnings_added(references.recreate_schedules, self.migration)
+
+        self.assertEqual(counts, {'recreated': 0, 'skipped': 1, 'shifted': 0, 'outstanding': 0})
+        self.assertFalse(self.new_jobs().exists())
+        self.assertTrue(any(f'(Job {job.pk}) has not been recreated because' in warning for warning in warnings))
+
+    def test_a_run_whose_job_is_deleted_while_it_runs_is_held_back(self):
         job, task = self.built_in_task(schedule_at=self.past(), interval=60)
         self.stage_and_validate()
         # Interrupted between the capture and the cancellations.
@@ -981,15 +1027,10 @@ class RecreateSchedulesTestCase(LegacyJobMixin, TestCase):
         self.migration.refresh_from_db()
         self.assertEqual(self.migration.journal['schedules'][0]['cancellation'], 'vanished')
         self.assertTrue(self.migration.step_done(cutover.STEP))
-        job.refresh_from_db()
-        self.assertEqual(job.status, JobStatusChoices.STATUS_COMPLETED)
-        self.assertIsNotNone(job.started)
         cutover.activate_staged(self.migration)
 
         reference_job = MigrationReferencesJob.enqueue(immediate=True)
 
-        job.refresh_from_db()
-        self.assertEqual(job.object_type_id, ObjectType.objects.get_for_model(NetBoxScript).pk)
         self.migration.refresh_from_db()
         self.assertEqual(self.migration.journal.get('recreated_schedules', {}), {})
         self.assertEqual(
@@ -997,7 +1038,8 @@ class RecreateSchedulesTestCase(LegacyJobMixin, TestCase):
             {'recreated': 0, 'skipped': 1, 'shifted': 0, 'outstanding': 0},
         )
         self.assertIn(
-            f'(Job {job.pk}) reappeared after the cutover found it missing', self.log_messages(reference_job, 'warning')
+            f'(Job {job.pk}) has not been recreated because its Job was deleted',
+            self.log_messages(reference_job, 'warning'),
         )
 
     def test_a_cancelled_run_that_started_on_the_built_in_side_is_not_recreated(self):

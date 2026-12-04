@@ -889,6 +889,7 @@ class ScriptProjectRevisionTestCase(TestCase):
             constants.ACTIVATABLE_REVISION_STATUSES,
             constants.STORED_REVISION_STATUSES,
             constants.RETRYABLE_REVISION_STATUSES,
+            constants.UNSTORED_REVISION_STATUSES,
             constants.PENDING_VERDICT_REVISION_STATUSES,
             constants.VERDICT_REVISION_STATUSES,
         )

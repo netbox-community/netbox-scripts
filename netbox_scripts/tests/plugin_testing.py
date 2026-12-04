@@ -3,6 +3,7 @@ import shutil
 import sys
 
 from django.db import DEFAULT_DB_ALIAS, OperationalError, connections
+from django.test.html import parse_html
 
 from core.models import Job, ObjectType
 from netbox_scripts.jobs import ProjectScriptFileRefreshJob
@@ -16,11 +17,20 @@ from utilities.testing import (  # noqa: F401
     ViewTestCases,
 )
 
+#
+# Constants
+#
+
 IN_MEMORY_STORAGES = {
     'default': {'BACKEND': 'django.core.files.storage.InMemoryStorage'},
     'staticfiles': {'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage'},
     'netbox_scripts': {'BACKEND': 'django.core.files.storage.InMemoryStorage'},
 }
+
+
+#
+# Helpers
+#
 
 
 def discard_tree(root):
@@ -31,6 +41,12 @@ def discard_tree(root):
             for name in directories:
                 (base / name).chmod(0o755)
     shutil.rmtree(root, ignore_errors=True)
+
+
+def purge_namespace():
+    """Drop the runtime namespace from sys.modules, so one test cannot see another's imports."""
+    for name in [n for n in sys.modules if n == PRIVATE_ROOT or n.startswith(f'{PRIVATE_ROOT}.')]:
+        del sys.modules[name]
 
 
 def pickle_queued_objects(events):
@@ -68,6 +84,11 @@ def recorded_inputs(site):
             {'name': 'token', 'label': 'Token', 'state': 'redacted'},
         ],
     }
+
+
+#
+# Database sessions
+#
 
 
 class SecondSession:
@@ -110,6 +131,11 @@ class SecondSession:
             return False
 
 
+#
+# Test mixins
+#
+
+
 class ObjectPermissionTestMixin:
     """
     Grant one model's actions to the test user as a single Object Permission.
@@ -132,10 +158,40 @@ class ObjectPermissionTestMixin:
         return permission
 
 
-def purge_namespace():
-    """Drop the runtime namespace from sys.modules, so one test cannot see another's imports."""
-    for name in [n for n in sys.modules if n == PRIVATE_ROOT or n.startswith(f'{PRIVATE_ROOT}.')]:
-        del sys.modules[name]
+class DisabledButtonTestMixin:
+    """Assertions for tooltips on disabled buttons."""
+
+    def _iter_elements(self, node):
+        """Yield all descendant HTML elements."""
+        for child in node.children:
+            if not isinstance(child, str):
+                yield child
+                yield from self._iter_elements(child)
+
+    def assertDisabledButtonTooltip(self, content, title_prefix, reason=None):
+        """Assert that a disabled button has a focusable tooltip wrapper."""
+        holders = [
+            element
+            for element in self._iter_elements(parse_html(content))
+            if dict(element.attributes).get('title', '').startswith(title_prefix)
+        ]
+        self.assertEqual(len(holders), 1)
+        attributes = dict(holders[0].attributes)
+        if reason is not None:
+            self.assertIn(reason, attributes['title'])
+        # Disabled buttons do not receive pointer events.
+        self.assertNotIn('disabled', attributes)
+        self.assertNotIn('disabled', attributes.get('class', '').split())
+        self.assertEqual(attributes.get('data-bs-toggle'), 'tooltip')
+        self.assertEqual(attributes.get('tabindex'), '0')
+        buttons = [dict(element.attributes) for element in self._iter_elements(holders[0]) if element.name == 'button']
+        self.assertEqual(len(buttons), 1)
+        self.assertIn('disabled', buttons[0])
+
+
+#
+# View test cases
+#
 
 
 class PluginViewTestCase:

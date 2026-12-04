@@ -22,7 +22,7 @@ from netbox_scripts.models import (
 )
 from netbox_scripts.storage import config, service
 from netbox_scripts.storage.locks import advisory_key, project_lock, project_write_lock
-from netbox_scripts.tests.plugin_testing import ObjectPermissionTestMixin, PluginTestCases
+from netbox_scripts.tests.plugin_testing import DisabledButtonTestMixin, ObjectPermissionTestMixin, PluginTestCases
 from netbox_scripts.ui import ScriptProjectPanel, ScriptProjectSourcePanel, ScriptProjectStatePanel
 from netbox_scripts.views import ScriptProjectRepairView
 from users.models import ObjectPermission
@@ -414,7 +414,7 @@ class ScriptProjectScriptFilesViewTestCase(ObjectPermissionTestMixin, TestCase):
         flush.assert_not_called()
 
 
-class ScriptProjectSourceStateViewTestCase(ObjectPermissionTestMixin, TestCase):
+class ScriptProjectSourceStateViewTestCase(ObjectPermissionTestMixin, DisabledButtonTestMixin, TestCase):
     """The detail view surfaces source state, revision history, and the add-script action."""
 
     @classmethod
@@ -608,7 +608,9 @@ class ScriptProjectSourceStateViewTestCase(ObjectPermissionTestMixin, TestCase):
 
         self.assertIn('Add Script', body)
         self.assertNotIn(expected, body)
-        self.assertIn('Script File add permission', body)
+        self.assertDisabledButtonTooltip(
+            body, 'Uploading a script declares it as a script file', reason='Script File add permission'
+        )
 
     def test_the_add_script_action_is_hidden_without_the_change_permission(self):
         # The Script File half is granted so the inert branch cannot satisfy the assertion for us.
@@ -1050,7 +1052,7 @@ class ScriptProjectActivateViewTestCase(ObjectPermissionTestMixin, TestCase):
 
 
 @override_settings(STORAGES=ACTIVATE_STORAGES)
-class ScriptProjectRepairViewTestCase(ObjectPermissionTestMixin, TestCase):
+class ScriptProjectRepairViewTestCase(ObjectPermissionTestMixin, DisabledButtonTestMixin, TestCase):
     """Republishing a serving Project's rows, the one route to the already-active path."""
 
     def setUp(self):
@@ -1098,7 +1100,7 @@ class ScriptProjectRepairViewTestCase(ObjectPermissionTestMixin, TestCase):
 
         self.assertIn('Repair Scripts', body)
         self.assertNotIn(self.url(idle), body)
-        self.assertIn('serving no revision', body)
+        self.assertDisabledButtonTooltip(body, 'This Project is serving no revision')
 
     def test_a_get_confirms_and_names_the_revision(self):
         self.grant('view', 'activate')

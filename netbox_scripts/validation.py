@@ -24,6 +24,7 @@ the job layer routes its log lines through the same sanitizer.
 import importlib.util
 import logging
 import uuid
+from contextlib import contextmanager
 from datetime import timedelta
 
 from django.core.exceptions import ValidationError
@@ -167,9 +168,24 @@ def validate_revision(revision, *, job, passthrough=()):
                             manifest=revision.manifest,
                             passthrough=passthrough,
                         )
-                        found = discover_scripts(
-                            module, project_key=revision.project.key, revision_prefix=revision_prefix
-                        )
+                        with _project_code_boundary(
+                            DiscoveryError(
+                                _(
+                                    'An unexpected error occurred while discovering the Scripts in this file. '
+                                    'Check the server logs for details.'
+                                ),
+                                code='script_discovery_failed',
+                            ),
+                            revision=revision,
+                            source_path=source_path,
+                            revision_prefix=revision_prefix,
+                            revision_modules=revision_modules,
+                            passthrough=passthrough,
+                        ):
+                            found = discover_scripts(
+                                module, project_key=revision.project.key, revision_prefix=revision_prefix
+                            )
+                            note = None if found else zero_publication_reason(module)
                     except (DiscoveryError, InvalidModulePathError) as error:
                         outcomes[source_path] = _content_failure(failures, sanitize, source_path, error)
                         continue
@@ -182,11 +198,20 @@ def validate_revision(revision, *, job, passthrough=()):
                         outcomes[source_path] = _content_failure(failures, sanitize, source_path, error)
                         continue
                     if not found:
-                        notes[source_path] = sanitize(zero_publication_reason(module))
+                        notes[source_path] = sanitize(note)
                         outcomes[source_path] = FileDiscoveryStatusChoices.NO_SCRIPTS
                         continue
                     outcomes[source_path] = _collect_publications(
-                        failures, identities, records, sanitize, entry, found, passthrough=passthrough
+                        failures,
+                        identities,
+                        records,
+                        sanitize,
+                        entry,
+                        found,
+                        revision=revision,
+                        revision_prefix=revision_prefix,
+                        revision_modules=revision_modules,
+                        passthrough=passthrough,
                     )
             finally:
                 unload_revision(storage_key, digest)
@@ -338,6 +363,44 @@ def _top_level_module_names(manifest):
     return names
 
 
+@contextmanager
+def _project_code_boundary(failure, *, revision, source_path, revision_prefix, revision_modules, passthrough=()):
+    """
+    Raise failure in place of whatever Project code raises after import, logging the original.
+
+    Errors of failure's own type, the passthrough types, storage and host I/O errors, a ModuleNotFoundError
+    classify_script_file_error() judges environment, and BaseExceptions other than SystemExit escape unchanged.
+    """
+    try:
+        yield
+    except (type(failure), *passthrough, StorageError, OSError):
+        raise
+    except (Exception, SystemExit) as error:
+        # classify_script_file_error() reads the chained cause and assumes a str name, which Python does not enforce.
+        if isinstance(error, ModuleNotFoundError) and isinstance(error.name, str):
+            failure.__cause__ = error
+            if (
+                classify_script_file_error(failure, revision_prefix=revision_prefix, revision_modules=revision_modules)
+                == 'environment'
+            ):
+                logger.warning(
+                    'Project code in %s failed an import during validation of revision %s of Script Project %s, '
+                    'leaving the revision retryable: %s',
+                    source_path,
+                    revision.pk,
+                    revision.project_id,
+                    error,
+                )
+                raise
+        logger.exception(
+            'Project code in %s raised during validation of revision %s of Script Project %s.',
+            source_path,
+            revision.pk,
+            revision.project_id,
+        )
+        raise failure from error
+
+
 def _content_failure(failures, sanitize, source_path, error):
     """Record one sanitized content failure, returning the failed module outcome."""
     if isinstance(error, ScriptFileImportError):
@@ -361,14 +424,26 @@ def _content_failure(failures, sanitize, source_path, error):
     return FileDiscoveryStatusChoices.FAILED
 
 
-def _collect_publications(failures, identities, records, sanitize, entry, found, *, passthrough=()):
+def _collect_publications(
+    failures,
+    identities,
+    records,
+    sanitize,
+    entry,
+    found,
+    *,
+    revision,
+    revision_prefix,
+    revision_modules,
+    passthrough=(),
+):
     """
     Fold one entry's discoveries into the revision-wide identity map and snapshot.
 
     One class re-exported by several script files is one publication, so it is described once
     and keeps the position of the entry that surfaced it first. Two different classes sharing
     one logical identity are a content failure charged to the entry that surfaced the
-    collision, as is a class whose run form cannot be built.
+    collision, as is a class that raises while it is inspected or whose run form cannot be built.
     """
     source_path = entry['source_path']
     outcome = FileDiscoveryStatusChoices.DISCOVERED
@@ -393,13 +468,27 @@ def _collect_publications(failures, identities, records, sanitize, entry, found,
                 outcome = FileDiscoveryStatusChoices.FAILED
             continue
         try:
-            record = describe_script(
-                item,
-                script_file_id=entry['script_file'],
-                script_file_path=source_path,
-                position=len(records),
+            with _project_code_boundary(
+                ScriptMetadataError(
+                    _(
+                        'An unexpected error occurred while inspecting "{name}". Check the server logs for details.'
+                    ).format(name=item.name),
+                    code='script_inspection_failed',
+                    name=item.name,
+                ),
+                revision=revision,
+                source_path=source_path,
+                revision_prefix=revision_prefix,
+                revision_modules=revision_modules,
                 passthrough=passthrough,
-            )
+            ):
+                record = describe_script(
+                    item,
+                    script_file_id=entry['script_file'],
+                    script_file_path=source_path,
+                    position=len(records),
+                    passthrough=passthrough,
+                )
         except ScriptMetadataError as error:
             outcome = _content_failure(failures, sanitize, source_path, error)
             continue

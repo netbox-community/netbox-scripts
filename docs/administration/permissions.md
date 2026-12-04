@@ -65,24 +65,29 @@ alone does not make that button accessible.
 
 ## Migration permissions
 
-Migration uses Script Project permissions. The page, inventory, staging and
-verification require `add`. Cutover and the three passes that follow it require
-`migrate`.
+Migration uses Script Project permissions. The page, inventory and staging
+require `add`. Cutover, activation, repointing, cleanup and verification
+require `migrate`.
 
 | Pass | Action | What it changes |
 |---|---|---|
 | The page itself, and one migration's detail | `add` | Nothing. |
 | **Run inventory** | `add` | Reports on the built-in feature without changing it. |
 | **Stage Projects** | `add` | Creates or reuses Projects and stages revisions without activating them. |
-| **Verify** | `add` | Reports on migration results without changing the objects checked. |
 | **Enter cutover** | `migrate` | Withdraws captured permissions, disables captured Event Rules, cancels waiting runs and removes built-in synchronization registrations. |
 | **Activate Projects** | `migrate` | Activates eligible staged revisions. |
 | **Repoint references** | `migrate` | Moves supported Event Rules, permissions, Job history and schedules. Shared grants permanently lose their built-in Report coverage. |
 | **Clean up** | `migrate` | Deletes eligible mapped built-in modules and their stored source. |
+| **Verify** | `migrate` | Reports on migration results without changing the objects checked. |
 
-Grant `migrate` only to the people responsible for the migration. These passes
-make changes that have no automatic rollback. A user with only `add` can use
-the page, inventory, staging and verification, but not the other four passes.
+Grant `migrate` only to the people responsible for the migration. Cutover,
+activation, repointing and cleanup make changes that have no automatic
+rollback. Verification changes none of the objects it checks, but its report
+can name permissions, Event Rules, Jobs, Scripts and Script Projects outside
+the viewer's permissions. The report is recorded on the verification Job,
+shown to users whose `core.view_job` permission covers that Job. A user with
+only `add` can use the page, inventory and staging, but not the other five
+passes.
 
 The Migration page shows each pass's latest Job, and the results it reads from
 that Job, only to users whose `core.view_job` permission covers that Job.

@@ -584,5 +584,15 @@ class RevisionPageTrailTestCase(TestCase):
             ],
         )
 
+    def test_its_routes_sit_beneath_the_projects_menu_item(self):
+        projects = reverse('plugins:netbox_scripts:scriptproject_list')
+        detail_url = reverse('plugins:netbox_scripts:scriptprojectrevision', kwargs={'pk': 1})
+        activate_url = reverse('plugins:netbox_scripts:scriptprojectrevision_activate', kwargs={'pk': 1})
+        deactivate_url = reverse('plugins:netbox_scripts:scriptprojectrevision_deactivate', kwargs={'pk': 1})
+
+        self.assertTrue(detail_url.startswith(projects), detail_url)
+        self.assertTrue(activate_url.startswith(projects), activate_url)
+        self.assertTrue(deactivate_url.startswith(projects), deactivate_url)
+
     def test_related_objects_link_to_their_pages(self):
         self.assertTrue(ScriptProjectRevisionPanel._attrs['project'].linkify)

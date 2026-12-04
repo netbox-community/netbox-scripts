@@ -92,7 +92,9 @@ class ScriptProjectRevisionAPIViewTestCase(PluginAPIViewTestCase, APITestCase):
         self.assertTrue(
             response.data['url'].endswith(f'/api/plugins/netbox-scripts/project-revisions/{self.revision.pk}/')
         )
-        self.assertTrue(response.data['display_url'].endswith(f'/plugins/netbox-scripts/revisions/{self.revision.pk}/'))
+        self.assertTrue(
+            response.data['display_url'].endswith(f'/plugins/netbox-scripts/projects/revisions/{self.revision.pk}/')
+        )
 
     def test_the_manifest_is_absent(self):
         """Large and internal, and it belongs on the diagnostics surface instead."""

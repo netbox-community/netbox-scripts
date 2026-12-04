@@ -28,18 +28,19 @@ urlpatterns: tuple = (
         'projects/<int:pk>/',
         include(get_model_urls('netbox_scripts', 'scriptproject')),
     ),
+    # Beneath projects/ so the navigation menu keeps Projects highlighted on revision and Script File pages.
     # Detail and actions only: revisions are history, so they are read from a project's
     # Revisions tab and carry no list, edit, or delete route of their own.
     path(
-        'revisions/<int:pk>/',
+        'projects/revisions/<int:pk>/',
         include(get_model_urls('netbox_scripts', 'scriptprojectrevision')),
     ),
     path(
-        'script-files/',
+        'projects/script-files/',
         include(get_model_urls('netbox_scripts', 'scriptfile', detail=False)),
     ),
     path(
-        'script-files/<int:pk>/',
+        'projects/script-files/<int:pk>/',
         include(get_model_urls('netbox_scripts', 'scriptfile')),
     ),
     path(

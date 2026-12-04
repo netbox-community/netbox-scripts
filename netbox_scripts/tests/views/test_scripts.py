@@ -632,6 +632,14 @@ class ScriptFileTestCase(PluginTestCases.NestedObjectViewTestCase):
             with self.subTest(route=name), self.assertRaises(NoReverseMatch):
                 reverse(name, kwargs=kwargs)
 
+    def test_its_routes_sit_beneath_the_projects_menu_item(self):
+        projects = reverse('plugins:netbox_scripts:scriptproject_list')
+        list_url = reverse('plugins:netbox_scripts:scriptfile_list')
+        detail_url = reverse('plugins:netbox_scripts:scriptfile', kwargs={'pk': 1})
+
+        self.assertTrue(list_url.startswith(projects), list_url)
+        self.assertTrue(detail_url.startswith(projects), detail_url)
+
     def test_the_detail_page_offers_no_delete_or_clone_action(self):
         """ObjectView.actions defaults to Clone, Edit and Delete, filtered by permission not route."""
         self.add_permissions(

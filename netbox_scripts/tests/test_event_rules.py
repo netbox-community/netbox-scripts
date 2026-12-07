@@ -12,7 +12,7 @@ from extras.models import EventRule
 from netbox.event_rules import get_event_rule_action
 from netbox_scripts.event_rules import RunNetBoxScriptAction
 from netbox_scripts.models import NetBoxScript
-from netbox_scripts.tests.test_execution import MAKES_A_TAG, ScriptJobTestMixin
+from netbox_scripts.tests.execution.test_context import MAKES_A_TAG, ScriptJobTestMixin
 from utilities.testing.mixins import RQQueueTestMixin
 
 SLUG = 'netbox_scripts.run'

@@ -21,16 +21,16 @@ from django.db.models.signals import post_save, pre_save
 from django.test import TransactionTestCase, override_settings
 
 from core.models import Job
-from netbox_scripts.activation import activate_revision
 from netbox_scripts.choices import RevisionStatusChoices
 from netbox_scripts.jobs import ProjectStorageCleanupJob
 from netbox_scripts.models import NetBoxScript, ScriptFile, ScriptProject, ScriptProjectRevision
+from netbox_scripts.projects.activation import activate_revision
 from netbox_scripts.storage import config, service, store
 from netbox_scripts.storage.exceptions import RevisionVanishedError
 from netbox_scripts.storage.manifest import compute_digest
 from netbox_scripts.storage.paths import revision_prefix
 from netbox_scripts.tests.plugin_testing import IN_MEMORY_STORAGES, SecondSession
-from netbox_scripts.tests.test_activation import record
+from netbox_scripts.tests.projects.test_activation import record
 from utilities.testing.mixins import RQQueueTestMixin
 
 SOURCE = {'hello.py': b'print("hi")\n'}

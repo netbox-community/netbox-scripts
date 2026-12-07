@@ -4,9 +4,9 @@ from django.test import override_settings
 from django.urls import reverse
 
 from core.models import ObjectType
-from netbox_scripts import activation
 from netbox_scripts.choices import RevisionStatusChoices
 from netbox_scripts.models import NetBoxScript, ScriptFile, ScriptProject, ScriptProjectRevision
+from netbox_scripts.projects import activation
 from netbox_scripts.storage import config, service
 from netbox_scripts.storage.exceptions import ActivationError, StorageError
 from netbox_scripts.storage.locks import project_lock

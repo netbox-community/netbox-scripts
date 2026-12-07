@@ -17,8 +17,8 @@ from core.models import Job, ObjectChange, ObjectType
 from core.tables import ObjectChangeTable
 from extras.models import TableConfig
 from netbox_scripts.models import NetBoxScript, ScriptFile, ScriptProject
-from netbox_scripts.permissions import SELECTION_REFUSAL
 from netbox_scripts.preferences import SCRIPT_LIST_VIEW
+from netbox_scripts.projects.permissions import SELECTION_REFUSAL
 from netbox_scripts.tables import NetBoxScriptGroupedTable, NetBoxScriptTable
 from netbox_scripts.tests.plugin_testing import (
     ObjectPermissionTestMixin,

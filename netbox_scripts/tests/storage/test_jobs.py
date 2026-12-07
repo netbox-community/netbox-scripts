@@ -75,7 +75,7 @@ class ProjectStorageCleanupJobTestCase(TestCase):
 
         runner = self.runner()
         with (
-            mock.patch.object(jobs.config, 'get_storage', return_value=RefusingOne()),
+            mock.patch.object(jobs.storage.config, 'get_storage', return_value=RefusingOne()),
             self.assertRaises(JobFailed) as ctx,
         ):
             self.run_job(runner)
@@ -119,7 +119,7 @@ class ProjectStorageCleanupJobTestCase(TestCase):
         job.refresh_from_db()
         runner = ProjectStorageCleanupJob(job)
         with (
-            mock.patch.object(jobs.branching, 'unsafe_routing_reason', return_value='Routing is unsafe.'),
+            mock.patch.object(jobs.storage.branching, 'unsafe_routing_reason', return_value='Routing is unsafe.'),
             self.assertRaises(JobFailed),
         ):
             runner.run(job_id='later', **job.data)
@@ -315,6 +315,6 @@ class ProjectStorageSweepJobTestCase(TestCase):
 
     def test_the_recheck_happens_under_the_project_lock(self):
         self.cleanup_job(status=JobStatusChoices.STATUS_FAILED, age_hours=0)
-        with mock.patch.object(jobs, 'project_lock', wraps=jobs.project_lock) as lock:
+        with mock.patch.object(jobs.storage, 'project_lock', wraps=jobs.storage.project_lock) as lock:
             self.sweep()
         lock.assert_called_once_with(STORAGE_KEY)

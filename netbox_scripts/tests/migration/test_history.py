@@ -30,7 +30,7 @@ from netbox_scripts.storage import config
 from netbox_scripts.storage.exceptions import RevisionCorruptError
 from netbox_scripts.tests.migration.test_references import ReferenceMigrationMixin
 from netbox_scripts.tests.plugin_testing import discard_tree
-from netbox_scripts.tests.test_validation import IO_REASON, STORAGE_REASON
+from netbox_scripts.tests.projects.test_validation import IO_REASON, STORAGE_REASON
 from users.models import ObjectPermission
 from utilities.testing.mixins import RQQueueTestMixin
 
@@ -861,7 +861,7 @@ class RecreateSchedulesTestCase(LegacyJobMixin, TestCase):
 
         with (
             patch(
-                'netbox_scripts.execution.resolve_script_class',
+                'netbox_scripts.execution.context.resolve_script_class',
                 side_effect=RevisionCorruptError(reason, ['prefix_missing']),
             ),
             self.assertNoLogs('netbox.plugins.netbox_scripts.migration', 'ERROR'),

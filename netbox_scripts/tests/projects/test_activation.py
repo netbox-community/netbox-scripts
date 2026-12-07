@@ -7,14 +7,14 @@ from django.test.utils import CaptureQueriesContext
 
 from core.models import Job, ObjectChange, ObjectType
 from netbox.context_managers import event_tracking
-from netbox_scripts import activation
-from netbox_scripts.activation import activate_revision, deactivate_revision, synchronize_scripts
 from netbox_scripts.choices import RevisionStatusChoices
 from netbox_scripts.models import (
     NetBoxScript,
     ScriptProject,
     ScriptProjectRevision,
 )
+from netbox_scripts.projects import activation
+from netbox_scripts.projects.activation import activate_revision, deactivate_revision, synchronize_scripts
 from netbox_scripts.runtime import loader
 from netbox_scripts.storage import service, store
 from netbox_scripts.storage.exceptions import ActivationError, ProjectVanishedError

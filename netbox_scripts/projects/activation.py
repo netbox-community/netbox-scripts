@@ -16,15 +16,15 @@ from typing import NamedTuple
 from django.db import transaction
 from django.utils.translation import gettext_lazy as _
 
-from . import branching
-from .choices import RevisionStatusChoices
-from .models import NetBoxScript, ScriptProject, ScriptProjectRevision
-from .runtime.exceptions import ScriptMetadataError
-from .runtime.introspection import validate_discovered_scripts
-from .storage import service
-from .storage.exceptions import ActivationError
-from .storage.locks import project_lock
-from .storage.service import project_or_vanished, require_default_database, revision_or_vanished
+from .. import branching
+from ..choices import RevisionStatusChoices
+from ..models import NetBoxScript, ScriptProject, ScriptProjectRevision
+from ..runtime.exceptions import ScriptMetadataError
+from ..runtime.introspection import validate_discovered_scripts
+from ..storage import service
+from ..storage.exceptions import ActivationError
+from ..storage.locks import project_lock
+from ..storage.service import project_or_vanished, require_default_database, revision_or_vanished
 
 __all__ = (
     'ActivationResult',

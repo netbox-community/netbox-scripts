@@ -13,13 +13,13 @@ from rest_framework import status
 
 from core.choices import JobStatusChoices
 from core.models import DataSource, Job, ObjectChange, ObjectType
-from netbox_scripts.activation import activate_revision
 from netbox_scripts.api.serializers import ScriptProjectSerializer
 from netbox_scripts.choices import ActivationPolicyChoices, ProjectSourceTypeChoices, RevisionStatusChoices
 from netbox_scripts.constants import VALIDATION_LEASE_SECONDS
-from netbox_scripts.ingestion import queue_revision_processing
 from netbox_scripts.jobs import RevisionValidationJob
 from netbox_scripts.models import NetBoxScript, ScriptFile, ScriptProject, ScriptProjectRevision
+from netbox_scripts.projects.activation import activate_revision
+from netbox_scripts.projects.ingestion import queue_revision_processing
 from netbox_scripts.storage import config, service, store
 from netbox_scripts.storage.exceptions import ActivationError, RevisionCorruptError, StorageError
 from netbox_scripts.storage.locks import project_lock
@@ -29,8 +29,8 @@ from netbox_scripts.tests.plugin_testing import (
     PluginAPIViewTestCases,
     discard_tree,
 )
-from netbox_scripts.tests.test_activation import record
-from netbox_scripts.tests.test_ingestion import SCRIPT
+from netbox_scripts.tests.projects.test_activation import record
+from netbox_scripts.tests.projects.test_ingestion import SCRIPT
 from users.models import ObjectPermission
 
 

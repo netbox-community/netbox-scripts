@@ -19,7 +19,7 @@ from netbox_scripts import constants
 from netbox_scripts.choices import ActivationPolicyChoices, ProjectSourceTypeChoices, RevisionStatusChoices
 from netbox_scripts.models import ScriptProject, ScriptProjectRevision
 from netbox_scripts.models import projects as project_models
-from netbox_scripts.permissions import AUTHORIZED_SOURCE_MOVES
+from netbox_scripts.projects.permissions import AUTHORIZED_SOURCE_MOVES
 from netbox_scripts.storage import locks
 from netbox_scripts.storage.manifest import compute_digest
 from netbox_scripts.storage.script_files import EMPTY_SNAPSHOT_DIGEST

@@ -13,8 +13,8 @@ from django.utils.translation import gettext_lazy as _
 
 from ..choices import ActivationPolicyChoices, ProjectSourceTypeChoices
 from ..compat import MIGRATION_HINTS
-from ..ingestion import uploaded_source_path
 from ..models import ScriptProject
+from ..projects.ingestion import uploaded_source_path
 from ..utils import data_source_relative_path, source_path_to_dotted_name
 from ..validators import data_paths_overlap
 from . import dialects

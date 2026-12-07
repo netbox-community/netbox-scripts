@@ -25,8 +25,7 @@ from extras.choices import EventRuleActionChoices, LogLevelChoices
 from extras.models import EventRule, Tag, Webhook
 from netbox.context import current_request
 from netbox.context_managers import event_tracking
-from netbox_scripts.activation import activate_revision, deactivate_revision
-from netbox_scripts.execution import PostCommitError, ScriptNotExecutableError, run_script, script_class_context
+from netbox_scripts.execution.context import PostCommitError, ScriptNotExecutableError, run_script, script_class_context
 from netbox_scripts.jobs import NetBoxScriptJob
 from netbox_scripts.models import (
     NetBoxScript,
@@ -34,6 +33,8 @@ from netbox_scripts.models import (
     ScriptProject,
     ScriptProjectRevision,
 )
+from netbox_scripts.projects.activation import activate_revision, deactivate_revision
+from netbox_scripts.projects.validation import validate_revision
 from netbox_scripts.runtime.exceptions import LocalCacheError, ScriptResolutionError
 from netbox_scripts.runtime.loader import unload_revision
 from netbox_scripts.runtime.naming import PRIVATE_ROOT, revision_module_name
@@ -41,10 +42,9 @@ from netbox_scripts.scripts import AbortScript, Script
 from netbox_scripts.storage import config, service
 from netbox_scripts.storage.exceptions import RevisionCorruptError, StorageConfigurationError, StorageError
 from netbox_scripts.tests.plugin_testing import IN_MEMORY_STORAGES, discard_tree, purge_namespace
+from netbox_scripts.tests.projects.test_validation import IO_REASON, STORAGE_REASON
 from netbox_scripts.tests.storage.test_manifest import NATIVE_EXTENSION_REFUSAL
 from netbox_scripts.tests.test_branching import branching_installed, fake_branching, fake_contextvars
-from netbox_scripts.tests.test_validation import IO_REASON, STORAGE_REASON
-from netbox_scripts.validation import validate_revision
 from utilities.datetime import local_now
 from utilities.exceptions import AbortScript as LegacyAbortScript
 from utilities.request import NetBoxFakeRequest
@@ -336,7 +336,7 @@ class RequestProcessorTestCase(ExecutionTestMixin, TestCase):
     def run_with_processors(self, entered, *, commit):
         plain, tracking = self.processors(entered)
         with (
-            patch('netbox_scripts.execution.event_tracking', new=tracking),
+            patch('netbox_scripts.execution.context.event_tracking', new=tracking),
             patch.dict('netbox.registry.registry', {'request_processors': [plain, tracking]}, clear=False),
         ):
             run_script(Creating(), data={}, commit=commit, request=None)
@@ -366,7 +366,7 @@ class RequestProcessorTestCase(ExecutionTestMixin, TestCase):
 
         instance = Creating()
         with (
-            patch('netbox_scripts.execution.event_tracking', new=tracking),
+            patch('netbox_scripts.execution.context.event_tracking', new=tracking),
             patch.dict('netbox.registry.registry', {'request_processors': [broken, plain]}, clear=False),
             self.assertLogs('netbox.plugins.netbox_scripts.execution', 'WARNING') as logged,
         ):
@@ -381,7 +381,7 @@ class RequestProcessorTestCase(ExecutionTestMixin, TestCase):
             raise RuntimeError('event tracking is unavailable')
 
         with (
-            patch('netbox_scripts.execution.event_tracking', new=broken_tracking),
+            patch('netbox_scripts.execution.context.event_tracking', new=broken_tracking),
             patch.dict('netbox.registry.registry', {'request_processors': [broken_tracking]}, clear=False),
             self.assertRaises(RuntimeError),
         ):
@@ -398,7 +398,7 @@ class RequestProcessorTestCase(ExecutionTestMixin, TestCase):
 
         instance = Creating()
         with (
-            patch('netbox_scripts.execution.event_tracking', new=failing_flush),
+            patch('netbox_scripts.execution.context.event_tracking', new=failing_flush),
             patch.dict('netbox.registry.registry', {'request_processors': [failing_flush]}, clear=False),
             self.assertRaises(PostCommitError) as raised,
         ):
@@ -672,7 +672,7 @@ class LoadScriptClassTestCase(ScriptJobTestMixin, TestCase):
         leaky = f'/var/cache/{storage_key}/{revision.digest}/deploy.py could not be read'
 
         with (
-            patch('netbox_scripts.execution.resolve_script_class', side_effect=LocalCacheError(leaky)),
+            patch('netbox_scripts.execution.context.resolve_script_class', side_effect=LocalCacheError(leaky)),
             self.assertRaises(ScriptResolutionError) as caught,
             script_class_context(script),
         ):
@@ -698,7 +698,7 @@ class LoadScriptClassTestCase(ScriptJobTestMixin, TestCase):
         error = PermissionError(13, 'Permission denied', '/var/cache/netbox-scripts')
 
         with (
-            patch('netbox_scripts.execution.resolve_script_class', side_effect=error),
+            patch('netbox_scripts.execution.context.resolve_script_class', side_effect=error),
             self.assertRaises(ScriptResolutionError) as caught,
             script_class_context(self.script()),
         ):
@@ -1680,7 +1680,7 @@ class RunJobTestCase(ScriptJobTestMixin, TestCase):
             {
                 'deploy.py': (
                     b'from extras.models import Tag\n'
-                    b'from netbox_scripts.execution import PostCommitError\n'
+                    b'from netbox_scripts.execution.context import PostCommitError\n'
                     b'from netbox_scripts.scripts import Script\n\n\n'
                     b'class Forges(Script):\n'
                     b'    def run(self, data, commit):\n'
@@ -1715,7 +1715,7 @@ class RunJobTestCase(ScriptJobTestMixin, TestCase):
             error = exception('the source is unavailable')
             with (
                 self.subTest(exception=exception.__name__),
-                patch(f'netbox_scripts.jobs.{target}', side_effect=error),
+                patch(f'netbox_scripts.jobs.scripts.{target}', side_effect=error),
                 self.assertLogs('netbox.plugins.netbox_scripts.jobs', 'ERROR') as logged,
             ):
                 job = self.run_job()
@@ -1798,7 +1798,9 @@ class RunJobTestCase(ScriptJobTestMixin, TestCase):
     def test_a_corrupt_revision_is_reported_as_a_resolution_failure(self):
         self.publish({'deploy.py': MAKES_A_TAG})
 
-        with patch('netbox_scripts.jobs.resolve_script_class', side_effect=RevisionCorruptError('the tree is damaged')):
+        with patch(
+            'netbox_scripts.jobs.scripts.resolve_script_class', side_effect=RevisionCorruptError('the tree is damaged')
+        ):
             job = self.run_job()
         job.refresh_from_db()
 

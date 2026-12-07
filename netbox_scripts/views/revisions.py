@@ -16,9 +16,9 @@ from netbox.views import generic
 from utilities.permissions import get_permission_for_model
 from utilities.views import ViewTab, register_model_view
 
-from .. import activation
 from ..constants import ACTIVATABLE_REVISION_STATUSES, MAX_SOURCE_DISPLAY_SIZE
 from ..models import ScriptFile, ScriptProject, ScriptProjectRevision
+from ..projects import activation
 from ..storage import config, store
 from ..storage.exceptions import ActivationError, RevisionCorruptError, StorageError
 from ..storage.locks import project_lock

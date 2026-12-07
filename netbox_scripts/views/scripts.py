@@ -25,7 +25,8 @@ from utilities.views import ViewTab, register_model_view
 
 from ..choices import ScriptListViewChoices
 from ..constants import LOG_LEVEL_RANK
-from ..execution import LOAD_FAILURES, ScriptNotExecutableError, script_class_context
+from ..execution.context import LOAD_FAILURES, ScriptNotExecutableError, script_class_context
+from ..execution.inputs import format_input_summary, summarize_inputs
 from ..filtersets import NetBoxScriptFilterSet, ScriptFileFilterSet
 from ..forms import (
     NetBoxScriptBulkEditForm,
@@ -34,15 +35,14 @@ from ..forms import (
     ScriptFileEditForm,
     ScriptFileFilterForm,
 )
-from ..inputs import format_input_summary, summarize_inputs
 from ..jobs import NetBoxScriptJob
 from ..models import NetBoxScript, ScriptFile
 from ..object_actions import RunScript
 from ..preferences import SCRIPT_LIST_VIEW
+from ..projects.validation import storage_failure_reason
 from ..scripts.logging import LogLevelChoices
 from ..tables import NetBoxScriptGroupedTable, NetBoxScriptLogTable, NetBoxScriptTable, ScriptFileTable
 from ..ui import NetBoxScriptPanel, NetBoxScriptStatePanel, ScriptFileDiscoveryPanel, ScriptFilePanel
-from ..validation import storage_failure_reason
 
 logger = logging.getLogger('netbox.plugins.netbox_scripts.views')
 

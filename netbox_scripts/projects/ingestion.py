@@ -33,17 +33,17 @@ from django.utils.translation import gettext as _
 
 from core.models import Job
 
-from . import branching
-from .choices import ActivationPolicyChoices, ProjectSourceTypeChoices, RevisionStatusChoices
-from .constants import ACTIVATABLE_REVISION_STATUSES, VALIDATION_LEASE_SECONDS
-from .jobs import ProjectScriptFileRefreshJob, RevisionValidationJob
-from .models import ScriptFile, ScriptProject, ScriptProjectRevision
+from .. import branching
+from ..choices import ActivationPolicyChoices, ProjectSourceTypeChoices, RevisionStatusChoices
+from ..constants import ACTIVATABLE_REVISION_STATUSES, VALIDATION_LEASE_SECONDS
+from ..jobs import ProjectScriptFileRefreshJob, RevisionValidationJob
+from ..models import ScriptFile, ScriptProject, ScriptProjectRevision
+from ..storage import config, service, store
+from ..storage.exceptions import UnsafePathError
+from ..storage.locks import project_lock, project_write_lock
+from ..storage.paths import normalize_source_path
+from ..utils import data_source_relative_path, source_path_to_dotted_name
 from .permissions import refuse_unpermitted_selection_change, validate_script_file_permissions
-from .storage import config, service, store
-from .storage.exceptions import UnsafePathError
-from .storage.locks import project_lock, project_write_lock
-from .storage.paths import normalize_source_path
-from .utils import data_source_relative_path, source_path_to_dotted_name
 
 __all__ = (
     'IngestedRevision',

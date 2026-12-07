@@ -16,9 +16,9 @@ from netbox_scripts.choices import (
     ProjectSourceTypeChoices,
     RevisionStatusChoices,
 )
-from netbox_scripts.ingestion import ingest_data_source
 from netbox_scripts.jobs import RevisionValidationJob
 from netbox_scripts.models import NetBoxScript, ScriptFile, ScriptProject
+from netbox_scripts.projects.ingestion import ingest_data_source
 
 FORMS = {
     'named.py': 'from extras.scripts import Script, StringVar\n\n\nclass Named(Script):\n    name = StringVar()\n',

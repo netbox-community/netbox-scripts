@@ -8,7 +8,7 @@ from django.utils.translation import gettext_lazy as _
 from netbox.event_rules import EventRuleAction
 from utilities.request import copy_safe_request
 
-from .execution import ScriptNotExecutableError
+from .execution.context import ScriptNotExecutableError
 from .jobs import NetBoxScriptJob
 from .models import NetBoxScript
 

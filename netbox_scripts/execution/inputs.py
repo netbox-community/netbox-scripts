@@ -11,9 +11,9 @@ from django.template.defaultfilters import filesizeformat
 from django.utils.choices import flatten_choices
 from django.utils.translation import gettext as _
 
-from .constants import MAX_INPUT_SUMMARY_ITEMS, MAX_INPUT_SUMMARY_LENGTH
-from .scripts.forms import ScriptForm
-from .scripts.variables import (
+from ..constants import MAX_INPUT_SUMMARY_ITEMS, MAX_INPUT_SUMMARY_LENGTH
+from ..scripts.forms import ScriptForm
+from ..scripts.variables import (
     BooleanVar,
     ChoiceVar,
     DateTimeVar,

@@ -6,7 +6,7 @@ from netbox.api.serializers import PrimaryModelSerializer
 
 from ...choices import ActivationPolicyChoices, ProjectSourceTypeChoices
 from ...models import ScriptProject
-from ...permissions import SOURCE_REFUSAL, unpermitted_source_moves
+from ...projects.permissions import SOURCE_REFUSAL, unpermitted_source_moves
 from ...validators import normalize_data_path
 
 

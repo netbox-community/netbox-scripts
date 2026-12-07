@@ -4,7 +4,6 @@ from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 from django.utils.timezone import now as local_now
 
-from netbox_scripts.activation import synchronize_scripts
 from netbox_scripts.choices import FileDiscoveryStatusChoices, RevisionStatusChoices
 from netbox_scripts.constants import (
     DISCOVERED_SCRIPT_FILE_FIELDS,
@@ -18,8 +17,9 @@ from netbox_scripts.models import (
     ScriptProject,
     ScriptProjectRevision,
 )
+from netbox_scripts.projects.activation import synchronize_scripts
+from netbox_scripts.projects.validation import _persist_script_file_results
 from netbox_scripts.utils import source_path_to_dotted_name
-from netbox_scripts.validation import _persist_script_file_results
 
 DIGEST_A = 'a' * 64
 DIGEST_B = 'b' * 64

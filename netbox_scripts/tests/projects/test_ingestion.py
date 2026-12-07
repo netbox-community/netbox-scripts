@@ -14,7 +14,6 @@ from django.utils import timezone
 
 from core.models import DataFile, DataSource, Job, ObjectChange, ObjectType
 from netbox.context_managers import event_tracking
-from netbox_scripts import activation
 from netbox_scripts.choices import (
     ActivationPolicyChoices,
     FileDiscoveryStatusChoices,
@@ -22,14 +21,6 @@ from netbox_scripts.choices import (
     RevisionStatusChoices,
 )
 from netbox_scripts.constants import VALIDATION_LEASE_SECONDS
-from netbox_scripts.ingestion import (
-    _data_source_tree,
-    check_upload_conflicts,
-    current_source_tree,
-    ingest_data_source,
-    ingest_upload,
-    uploaded_source_path,
-)
 from netbox_scripts.jobs import RevisionValidationJob
 from netbox_scripts.models import (
     NetBoxScript,
@@ -37,13 +28,22 @@ from netbox_scripts.models import (
     ScriptProject,
     ScriptProjectRevision,
 )
+from netbox_scripts.projects import activation
+from netbox_scripts.projects.ingestion import (
+    _data_source_tree,
+    check_upload_conflicts,
+    current_source_tree,
+    ingest_data_source,
+    ingest_upload,
+    uploaded_source_path,
+)
 from netbox_scripts.storage import service, store
 from netbox_scripts.storage.exceptions import StorageError
 from netbox_scripts.tests.plugin_testing import IN_MEMORY_STORAGES
 from netbox_scripts.utils import data_source_relative_path
 from users.models import User
 
-from .test_branching import routing
+from ..test_branching import routing
 
 SCRIPT = b'from netbox_scripts.scripts import Script\n\n\nclass Deploy(Script):\n    pass\n'
 DISCOVERABLE_SCRIPT = b"""from netbox_scripts.scripts import Script, StringVar
@@ -617,7 +617,7 @@ class IngestDataSourceTestCase(TestCase):
             return data_source_relative_path(path, data_path)
 
         # data_source_relative_path() first runs after the reader's first query.
-        with mock.patch('netbox_scripts.ingestion.data_source_relative_path', side_effect=synchronize_once):
+        with mock.patch('netbox_scripts.projects.ingestion.data_source_relative_path', side_effect=synchronize_once):
             tree = _data_source_tree(self.project)
 
         self.assertTrue(synchronized)
@@ -686,7 +686,7 @@ class ValidationJobActivationTestCase(TestCase):
         if activation_pending:
             ScriptProject.objects.filter(pk=revision.project_id).update(source_activation_pending=True)
         runner = RevisionValidationJob(Job.objects.create(name='validation-test', job_id=uuid.uuid4()))
-        with mock.patch('netbox_scripts.jobs.validate_revision', return_value=revision):
+        with mock.patch('netbox_scripts.jobs.projects.validate_revision', return_value=revision):
             runner.run(revision_pk=revision.pk, job_id='x', **kwargs)
 
     def test_an_automatic_project_activates_the_valid_revision(self):

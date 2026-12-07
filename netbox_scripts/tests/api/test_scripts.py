@@ -13,7 +13,7 @@ from netbox_scripts.api.views import ScriptFileViewSet
 from netbox_scripts.choices import FileDiscoveryStatusChoices, RevisionStatusChoices
 from netbox_scripts.jobs import ProjectScriptFileRefreshJob
 from netbox_scripts.models import NetBoxScript, ScriptFile, ScriptProject, ScriptProjectRevision
-from netbox_scripts.permissions import SELECTION_REFUSAL
+from netbox_scripts.projects.permissions import SELECTION_REFUSAL
 from netbox_scripts.tests.plugin_testing import (
     ObjectPermissionTestMixin,
     PluginAPIViewTestCase,

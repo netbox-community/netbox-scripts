@@ -11,15 +11,15 @@ from rest_framework import status
 
 from core.choices import JobNotificationChoices, JobStatusChoices
 from core.models import Job, ObjectType
-from netbox_scripts.activation import activate_revision
 from netbox_scripts.jobs import NetBoxScriptJob
 from netbox_scripts.models import NetBoxScript, ScriptFile, ScriptProject
+from netbox_scripts.projects.activation import activate_revision
+from netbox_scripts.projects.validation import validate_revision
 from netbox_scripts.runtime.exceptions import LocalCacheError, ScriptFileImportError
 from netbox_scripts.scripts import BaseScript
 from netbox_scripts.storage import service
 from netbox_scripts.tests.plugin_testing import PluginAPIViewTestCase
 from netbox_scripts.tests.views.test_run import CHECKS_A_PATH, TAKES_A_NAME, RunViewTestMixin
-from netbox_scripts.validation import validate_revision
 from users.models import ObjectPermission
 from utilities.datetime import local_now
 from utilities.testing import APITestCase
@@ -768,7 +768,7 @@ class RunAPITestCase(RunViewTestMixin, PluginAPIViewTestCase, APITestCase):
         leaky = LocalCacheError(f'/var/cache/{key}/{self.revision.digest}/deploy.py could not be read')
 
         with (
-            patch('netbox_scripts.execution.resolve_script_class', side_effect=leaky),
+            patch('netbox_scripts.execution.context.resolve_script_class', side_effect=leaky),
             self.assertLogs('netbox.plugins.netbox_scripts.api', 'ERROR') as logged,
         ):
             response = self.post_run({'data': {'label': 'never-runs'}})

@@ -4,9 +4,9 @@ from django.core.exceptions import SuspiciousOperation, ValidationError
 from django.db import router, transaction
 from django.utils.translation import gettext_lazy as _
 
-from .. import ingestion
 from ..choices import ActivationPolicyChoices, ProjectSourceTypeChoices
 from ..models import ScriptProject
+from ..projects import ingestion
 from ..utils import data_source_relative_path
 from . import dialects, plan
 from . import source as legacy_source

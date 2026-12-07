@@ -6,11 +6,11 @@ from rq.timeouts import JobTimeoutException
 
 from core.choices import JobStatusChoices
 from extras.models import ScriptModule
-from netbox_scripts import activation
 from netbox_scripts.choices import MigrationStateChoices, ProjectSourceTypeChoices, RevisionStatusChoices
 from netbox_scripts.jobs import MigrationActivationJob
 from netbox_scripts.migration import cutover, mapping
 from netbox_scripts.models import MigrationRun, NetBoxScript, ScriptProject, ScriptProjectRevision
+from netbox_scripts.projects import activation
 from netbox_scripts.storage import config, service
 from netbox_scripts.storage.exceptions import ActivationError, ProjectVanishedError, RevisionCorruptError
 from netbox_scripts.tests.migration.test_staging import LegacySourceMixin

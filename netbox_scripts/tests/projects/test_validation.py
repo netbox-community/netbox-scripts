@@ -16,11 +16,19 @@ from rq.timeouts import JobTimeoutException
 from core.choices import JobStatusChoices
 from core.exceptions import JobFailed
 from core.models import Job
-from netbox_scripts import jobs, validation
+from netbox_scripts import jobs
 from netbox_scripts.choices import ActivationPolicyChoices, FileDiscoveryStatusChoices, RevisionStatusChoices
 from netbox_scripts.constants import VALIDATION_JOB_TIMEOUT, VALIDATION_LEASE_SECONDS
 from netbox_scripts.jobs import ProjectStorageCleanupJob, RevisionValidationJob
 from netbox_scripts.models import ScriptFile, ScriptProject, ScriptProjectRevision
+from netbox_scripts.projects import validation
+from netbox_scripts.projects.validation import (
+    ValidationStateError,
+    _top_level_module_names,
+    build_error_sanitizer,
+    classify_script_file_error,
+    validate_revision,
+)
 from netbox_scripts.runtime.cache import local_revision_dir
 from netbox_scripts.runtime.exceptions import (
     DiscoveryError,
@@ -41,13 +49,6 @@ from netbox_scripts.storage.exceptions import (
 from netbox_scripts.storage.paths import revision_key, revision_prefix
 from netbox_scripts.tests.plugin_testing import IN_MEMORY_STORAGES, discard_tree, purge_namespace
 from netbox_scripts.tests.storage.test_manifest import NATIVE_EXTENSION_REFUSAL
-from netbox_scripts.validation import (
-    ValidationStateError,
-    _top_level_module_names,
-    build_error_sanitizer,
-    classify_script_file_error,
-    validate_revision,
-)
 
 
 def script_source(class_name):
@@ -1655,7 +1656,7 @@ class RevisionValidationJobTestCase(ValidationTestMixin, TestCase):
         revision = self.stage(SCRIPT_FILES)
         runner = RevisionValidationJob(self.make_job())
         with (
-            mock.patch.object(jobs.branching, 'unsafe_routing_reason', return_value='Routing is unsafe.'),
+            mock.patch.object(jobs.projects.branching, 'unsafe_routing_reason', return_value='Routing is unsafe.'),
             self.assertRaises(JobFailed),
         ):
             runner.run(revision_pk=revision.pk, job_id='later')
@@ -1680,7 +1681,7 @@ class RevisionValidationJobTestCase(ValidationTestMixin, TestCase):
             return validate_revision(target, **kwargs)
 
         with (
-            mock.patch.object(jobs, 'validate_revision', delete_then_validate),
+            mock.patch.object(jobs.projects, 'validate_revision', delete_then_validate),
             self.assertNoLogs('netbox.plugins.netbox_scripts.jobs', 'ERROR'),
         ):
             job = RevisionValidationJob.enqueue(immediate=True, revision_pk=revision.pk)
@@ -1718,7 +1719,7 @@ class RevisionValidationJobTestCase(ValidationTestMixin, TestCase):
         other = self.make_job()
         revision = validate_revision(self.stage({'deploy.py': b'def broken(:\n'}), job=other)
 
-        with mock.patch.object(jobs, 'validate_revision', wraps=validate_revision) as validate:
+        with mock.patch.object(jobs.projects, 'validate_revision', wraps=validate_revision) as validate:
             job = RevisionValidationJob.enqueue(immediate=True, revision_pk=revision.pk)
         job.refresh_from_db()
 
@@ -1757,7 +1758,7 @@ class RevisionValidationJobTestCase(ValidationTestMixin, TestCase):
         ):
             with self.subTest(verdict=verdict):
                 revision = self.stage(files)
-                with mock.patch.object(jobs, 'validate_revision', validated_elsewhere):
+                with mock.patch.object(jobs.projects, 'validate_revision', validated_elsewhere):
                     job = RevisionValidationJob.enqueue(immediate=True, revision_pk=revision.pk)
                 job.refresh_from_db()
                 revision.refresh_from_db()
@@ -1802,7 +1803,7 @@ class RevisionValidationJobTestCase(ValidationTestMixin, TestCase):
             return validated
 
         with (
-            mock.patch.object(jobs, 'validate_revision', validate_then_delete),
+            mock.patch.object(jobs.projects, 'validate_revision', validate_then_delete),
             self.assertNoLogs('netbox.plugins.netbox_scripts.jobs', 'ERROR'),
         ):
             job = RevisionValidationJob.enqueue(immediate=True, revision_pk=revision.pk)
@@ -1884,7 +1885,7 @@ class RevisionValidationJobTestCase(ValidationTestMixin, TestCase):
             raise StorageError('the backend refused')
 
         with (
-            mock.patch.object(jobs.activation, 'activate_revision', delete_then_fail),
+            mock.patch.object(jobs.projects.activation, 'activate_revision', delete_then_fail),
             self.assertLogs('netbox.plugins.netbox_scripts.jobs', 'ERROR'),
         ):
             job = RevisionValidationJob.enqueue(immediate=True, revision_pk=revision.pk)
@@ -1938,7 +1939,7 @@ class RevisionValidationJobTestCase(ValidationTestMixin, TestCase):
         revision = self.stage(SCRIPT_FILES)
         error = ScriptProjectRevision.DoesNotExist('ScriptProjectRevision matching query does not exist.')
 
-        with mock.patch.object(jobs, 'validate_revision', side_effect=error):
+        with mock.patch.object(jobs.projects, 'validate_revision', side_effect=error):
             job = RevisionValidationJob.enqueue(immediate=True, revision_pk=revision.pk)
         job.refresh_from_db()
 
@@ -1951,7 +1952,7 @@ class RevisionValidationJobTestCase(ValidationTestMixin, TestCase):
         revision = self.stage(SCRIPT_FILES)
         error = RevisionVanishedError(f'Revision {revision.pk} was deleted while its content was being changed.')
 
-        with mock.patch.object(jobs.activation, 'activate_revision', side_effect=error):
+        with mock.patch.object(jobs.projects.activation, 'activate_revision', side_effect=error):
             job = RevisionValidationJob.enqueue(immediate=True, revision_pk=revision.pk)
         job.refresh_from_db()
 
@@ -2125,7 +2126,7 @@ class RevisionValidationJobTestCase(ValidationTestMixin, TestCase):
         revision = self.stage(SCRIPT_FILES)
         error = RuntimeError('database unavailable')
 
-        with mock.patch.object(jobs, 'validate_revision', side_effect=error):
+        with mock.patch.object(jobs.projects, 'validate_revision', side_effect=error):
             job = RevisionValidationJob.enqueue(immediate=True, revision_pk=revision.pk)
         job.refresh_from_db()
 

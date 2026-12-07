@@ -17,7 +17,7 @@ from netbox_scripts.management.commands.runcustomscript import Command
 from netbox_scripts.models import NetBoxScript, ScriptProject
 from netbox_scripts.runtime.exceptions import LocalCacheError, ScriptFileImportError
 from netbox_scripts.scripts import BaseScript
-from netbox_scripts.tests.test_execution import MAKES_A_TAG, RAISES, REPORTS_ITS_EVENT, ScriptJobTestMixin
+from netbox_scripts.tests.execution.test_context import MAKES_A_TAG, RAISES, REPORTS_ITS_EVENT, ScriptJobTestMixin
 from netbox_scripts.tests.views.test_run import CHECKS_A_PATH, TAKES_MULTIPLE_VALUES
 
 
@@ -341,7 +341,7 @@ class RunCustomScriptCommandTestCase(ScriptJobTestMixin, TestCase):
         leaky = LocalCacheError(f'/var/cache/{key}/{revision.digest}/deploy.py could not be read')
 
         with (
-            patch('netbox_scripts.execution.resolve_script_class', side_effect=leaky),
+            patch('netbox_scripts.execution.context.resolve_script_class', side_effect=leaky),
             self.assertRaises(CommandError) as caught,
         ):
             self.run_command('deploy.MakeTag')

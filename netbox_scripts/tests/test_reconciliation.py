@@ -14,7 +14,7 @@ from core.exceptions import JobFailed
 from core.jobs import SyncDataSourceJob
 from core.models import DataFile, DataSource, Job
 from core.signals import post_sync
-from netbox_scripts import ingestion, jobs
+from netbox_scripts import jobs
 from netbox_scripts.choices import (
     ActivationPolicyChoices,
     ProjectSourceTypeChoices,
@@ -28,11 +28,12 @@ from netbox_scripts.models import (
     ScriptProject,
     ScriptProjectRevision,
 )
+from netbox_scripts.projects import ingestion
 from netbox_scripts.storage import config, service, store
 from netbox_scripts.storage.exceptions import StorageError
 from netbox_scripts.tests.plugin_testing import IN_MEMORY_STORAGES
-from netbox_scripts.tests.test_ingestion import SCRIPT, data_file
-from netbox_scripts.tests.test_validation import STORAGE_REASON
+from netbox_scripts.tests.projects.test_ingestion import SCRIPT, data_file
+from netbox_scripts.tests.projects.test_validation import STORAGE_REASON
 
 SIGNAL_LOGGER = 'netbox.plugins.netbox_scripts.storage'
 
@@ -269,7 +270,7 @@ class ProjectReconciliationJobTestCase(TestCase):
         # Enqueue-time safety does not carry, the job may run much later on another pod.
         runner = ProjectReconciliationJob(Job.objects.create(name='reconcile-test', job_id=uuid.uuid4()))
         with (
-            mock.patch.object(jobs.branching, 'unsafe_routing_reason', return_value='Routing is unsafe.'),
+            mock.patch.object(jobs.projects.branching, 'unsafe_routing_reason', return_value='Routing is unsafe.'),
             self.assertRaises(JobFailed),
         ):
             runner.run(project_id=self.project.pk, job_id='later')

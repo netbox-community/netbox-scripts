@@ -3,19 +3,13 @@
 {% comment %}
 Detail-view template for the MigrationRun model.
 
-`MigrationRunView` declares its panels through `layout = layout.SimpleLayout(...)`, so this
-template carries the breadcrumbs and the completed-step table.
+`MigrationRunView` declares its panels and breadcrumbs through its layout.
+This template renders the migration warnings and completed steps.
 
 Context:
   - steps: One {name, completed, ...} per completed step, oldest first
   - warnings: Migration warnings visible to the user, in the order they were raised
 {% endcomment %}
-{% block breadcrumbs %}
-  {# The default breadcrumb reverses this model's list route, which a run deliberately has none of. #}
-  <li class="breadcrumb-item">
-    <a href="{% url 'plugins:netbox_scripts:migration' %}">{% trans "Custom Script migration" %}</a>
-  </li>
-{% endblock breadcrumbs %}
 {% block content %}
   {{ block.super }}
   {% if warnings %}

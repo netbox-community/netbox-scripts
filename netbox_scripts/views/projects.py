@@ -72,6 +72,7 @@ class ScriptProjectView(generic.ObjectView):
     # Workflow order: add source, then put it in service. Only one of the first two ever renders,
     # each for the source type it belongs to.
     actions = (AddScript, ReconcileSource, ActivateRevision, RepairScripts, CloneObject, EditObject, DeleteObject)
+    template_name = 'generic/object.html'
     layout = layout.SimpleLayout(
         left_panels=[
             ScriptProjectPanel(),

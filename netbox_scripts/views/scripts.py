@@ -374,6 +374,7 @@ class ScriptFileView(generic.ObjectView):
     # href unguarded, so Delete would open an empty modal.
     actions = (EditObject,)
     queryset = ScriptFile.objects.select_related('project')
+    template_name = 'generic/object.html'
     layout = layout.SimpleLayout(
         left_panels=[
             ScriptFilePanel(),

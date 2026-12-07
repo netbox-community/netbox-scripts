@@ -1,12 +1,13 @@
 from django.contrib import messages
 from django.shortcuts import redirect, render
-from django.urls import reverse
+from django.urls import reverse, reverse_lazy
 from django.utils.translation import gettext_lazy as _
 from django.views.generic import View
 
 from core.choices import JobStatusChoices
 from core.models import Job
 from netbox.ui import layout
+from netbox.ui.breadcrumbs import Breadcrumb
 from netbox.views import generic
 from utilities.permissions import get_permission_for_model
 from utilities.views import ContentTypePermissionRequiredMixin, register_model_view
@@ -328,6 +329,11 @@ class MigrationRunView(generic.ObjectView):
     layout = layout.SimpleLayout(
         left_panels=[MigrationRunPanel()],
         right_panels=[MigrationRunVersionPanel()],
+        # Migration runs have no list view, so use the Migration page as the root breadcrumb.
+        root_breadcrumb=False,
+        breadcrumbs=[
+            Breadcrumb(label=_('Custom Script migration'), url=reverse_lazy('plugins:netbox_scripts:migration')),
+        ],
     )
     # Nothing here is editable, and a run is never cloned or deleted: the state machine is what
     # ends one. ObjectView's default trio would render three buttons that all 404.

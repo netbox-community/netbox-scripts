@@ -329,6 +329,7 @@ class ScriptFileAPIViewTestCase(PluginAPIViewTestCases.NestedObjectAPIViewTestCa
         self.add_permissions('netbox_scripts.view_scriptfile', 'netbox_scripts.change_scriptfile')
         script_file = ScriptFile.objects.get(source_path='tools/first.py')
         stale = ScriptFile.objects.get(pk=script_file.pk)
+        stale.snapshot()
         ScriptFile.objects.filter(pk=script_file.pk).update(discovery_status=FileDiscoveryStatusChoices.FAILED)
 
         with mock.patch.object(ScriptFileViewSet, 'get_object_with_snapshot', return_value=stale):

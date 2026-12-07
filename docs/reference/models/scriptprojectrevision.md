@@ -40,8 +40,10 @@ human-readable `message`. The path is null for Project-wide limits such as
 under `compiled_artifact`, for native extension modules a revision holds from an
 earlier release.
 
-Validation-time entries contain `source_path`, `code` and `message`, plus
-`exception_type` and `traceback` when an exception was involved.
+Validation-time entries contain `source_path`, `code`, `message`,
+`exception_type` and `traceback`. Only an exception raised while a Script File
+imports fills in `exception_type` and `traceback`. Other entries leave both
+null.
 
 Tracebacks from failed Script File imports contain only Project-local frames
 and are null when none exist. Recorded errors are sanitized to remove runtime

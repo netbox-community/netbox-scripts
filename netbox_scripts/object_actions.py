@@ -12,6 +12,7 @@ __all__ = (
     'ReconcileSource',
     'RepairScripts',
     'RunScript',
+    'SelectScriptFiles',
 )
 
 
@@ -126,3 +127,23 @@ class RunScript(ObjectAction):
         """Tell the template whether this script can be run right now, and why not."""
         reason = obj.run_refusal_reason
         return {'executable': reason is None, 'refusal_reason': reason}
+
+
+class SelectScriptFiles(ObjectAction):
+    """
+    Choose which of a Script Project's source files are its Script Files.
+
+    permissions_required covers only the Project, so the button checks the Script File change permission the route
+    also needs, and renders inert without it.
+    """
+
+    name = 'script_files'
+    label = _('Select Script Files')
+    permissions_required = {'change'}
+    url_kwargs = ['pk']
+    template_name = 'netbox_scripts/buttons/select_script_files.html'
+
+    @classmethod
+    def get_context(cls, context, obj):
+        """Tell the template whether the user may change Script File declarations."""
+        return {'may_select': context['request'].user.has_perm('netbox_scripts.change_scriptfile')}

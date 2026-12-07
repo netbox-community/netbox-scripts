@@ -175,7 +175,7 @@ class ScriptFileViewSet(ProjectLockOrderMixin, NetBoxModelViewSet):
         return set()
 
     def perform_update(self, serializer):
-        """Update one Script File under its Project's Script Files tab rules."""
+        """Update one Script File under its Project's Script File selection rules."""
         using = router.db_for_write(self.queryset.model)
         try:
             with (

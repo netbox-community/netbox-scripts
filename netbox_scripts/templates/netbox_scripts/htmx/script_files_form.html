@@ -1,0 +1,63 @@
+{% load form_helpers %}
+{% load i18n %}
+{% comment %}
+The Script File selection form as the content of NetBox's htmx modal, opened by Select Script Files.
+
+The field renders in a fieldset with a visually hidden legend, as Django renders a multi-widget field,
+and without NetBox's label column, so both panes take the modal's full width. Every error renders once
+in NetBox's danger alert beneath the panes, since a modal never shows the page's toasts and
+render_errors would drop the field's errors beside a non-field one. The form posts back to the URL it
+was loaded from, whose return_url decides where a save lands.
+
+Context:
+  - form:    The selection form
+  - request: The request, whose URL the form posts back to
+{% endcomment %}
+<form method="post"
+      action="{{ request.get_full_path }}"
+      hx-post="{{ request.get_full_path }}"
+      hx-target="#htmx-modal-content">
+  {% csrf_token %}
+  {% for field in form.hidden_fields %}{{ field }}{% endfor %}
+  <div class="modal-header">
+    <h5 class="modal-title">{% trans "Select Script Files" %}</h5>
+    <button type="button"
+            class="btn-close"
+            data-bs-dismiss="modal"
+            aria-label="{% trans "Close" %}"></button>
+  </div>
+  <div class="modal-body">
+    {% with field=form.script_files %}
+      <fieldset>
+        <legend class="visually-hidden">{{ field.label }}</legend>
+        {% render_field_with_aria field %}
+        {% if form.errors %}
+          <div class="alert alert-danger bg-danger-subtle my-2" role="alert">
+            <div class="d-flex">
+              <div>
+                <i class="mdi mdi-alert-octagon p-2" aria-hidden="true"></i>
+              </div>
+              <div>
+                <h4 class="alert-title">{% trans "Errors" %}</h4>
+                <ul class="mb-0" id="{{ field.auto_id }}_errors">
+                  {% for errors in form.errors.values %}
+                    {% for error in errors %}
+                      <li>{{ error }}</li>
+                    {% endfor %}
+                  {% endfor %}
+                </ul>
+              </div>
+            </div>
+          </div>
+        {% endif %}
+        <span class="form-text" id="{{ field.auto_id }}_helptext">{{ field.help_text }}</span>
+      </fieldset>
+    {% endwith %}
+  </div>
+  <div class="modal-footer">
+    <button type="button"
+            class="btn btn-outline-secondary"
+            data-bs-dismiss="modal">{% trans "Cancel" %}</button>
+    <button type="submit" class="btn btn-primary">{% trans "Save" %}</button>
+  </div>
+</form>

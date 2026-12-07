@@ -1,0 +1,36 @@
+{% load i18n %}
+{% comment %}
+Select Script Files button for one Script Project, opening the selection in NetBox's htmx modal.
+
+Rendered inert rather than hidden without the Script File change permission, which the selection
+route also requires, so an operator sees which permission is missing.
+
+Context:
+  - url:        The project's Script File selection route
+  - url_params: NetBox's action query, holding a child tab's return_url
+  - label:      The button label
+  - may_select: Whether the user holds the Script File change permission
+{% endcomment %}
+{% if may_select %}
+  <a href="#"
+     hx-get="{{ url }}{% if url_params %}?{{ url_params.urlencode }}{% endif %}"
+     hx-target="#htmx-modal-content"
+     class="btn btn-primary"
+     role="button"
+     data-bs-toggle="modal"
+     data-bs-target="#htmx-modal">
+    <i class="mdi mdi-file-check-outline" aria-hidden="true"></i> {{ label }}
+  </a>
+{% else %}
+  {% comment %}
+  Disabled buttons do not receive pointer events, so the tooltip is attached to the wrapper.
+  {% endcomment %}
+  <span class="d-inline-block"
+        tabindex="0"
+        data-bs-toggle="tooltip"
+        title="{% trans "Selecting Script Files requires the Script File change permission." %}">
+    <button type="button" class="btn btn-primary" disabled>
+      <i class="mdi mdi-file-check-outline" aria-hidden="true"></i> {{ label }}
+    </button>
+  </span>
+{% endif %}

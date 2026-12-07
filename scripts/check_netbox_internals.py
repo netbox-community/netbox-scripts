@@ -90,6 +90,18 @@ ROWS = (
         'netbox.views.generic.BulkImportView.create_and_update_objects',
         'netbox.views.generic:BulkImportView.create_and_update_objects',
     ),
+    (
+        'netbox.views.generic.ObjectEditView.htmx_template_name, template_name and post',
+        'netbox.views.generic:ObjectEditView.htmx_template_name',
+        'netbox.views.generic:ObjectEditView.template_name',
+        'netbox.views.generic:ObjectEditView.post',
+    ),
+    (
+        'netbox.forms.mixins.CustomFieldsMixin._get_custom_fields',
+        'netbox.forms.mixins:CustomFieldsMixin._get_custom_fields',
+    ),
+    ('django.forms.models.BaseModelForm._post_clean', 'django.forms.models:BaseModelForm._post_clean'),
+    ('netbox.object_actions.ObjectAction.get_url_params', 'netbox.object_actions:ObjectAction.get_url_params'),
     ('utilities.data.normalize_update_fields', 'utilities.data:normalize_update_fields'),
     ('utilities.rqworker.get_queue_for_model', 'utilities.rqworker:get_queue_for_model'),
     ('rq.utils.parse_timeout', 'rq.utils:parse_timeout'),

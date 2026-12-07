@@ -144,9 +144,9 @@ Restrict these permissions to people trusted to arrange those runs. See
 ## Script File and result permissions
 
 **Selecting Script Files** requires Project `change` and Script File `change`
-on the Project's **Script Files** tab, at `projects/<id>/script-files/`, and on
-a Script File's edit page or REST endpoint when the edit enables or disables
-it. Creating a declaration also requires `add` on that row. Changing an
+for **Select Script Files** at `projects/<id>/script-files/`, and on a Script
+File's edit page or REST endpoint when the edit enables or disables it.
+Creating a declaration also requires `add` on that row. Changing an
 existing declaration requires `change` on the row both before and after the
 edit. Unchanged rows need no additional child-write permission.
 

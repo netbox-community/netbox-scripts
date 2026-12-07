@@ -3,6 +3,7 @@ import uuid
 from contextlib import contextmanager
 from functools import partial
 from unittest import mock
+from urllib.parse import urlencode
 
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection
@@ -10,6 +11,8 @@ from django.test import RequestFactory, override_settings
 from django.urls import reverse
 
 from core.models import DataSource, ObjectChange, ObjectType
+from extras.choices import CustomFieldTypeChoices
+from extras.models import CustomField
 from netbox.choices import CSVDelimiterChoices, ImportFormatChoices
 from netbox.context_managers import event_tracking
 from netbox_scripts import activation
@@ -270,7 +273,7 @@ class ScriptProjectTestCase(PluginTestCases.PrimaryObjectViewTestCase):
 
 
 class ScriptProjectScriptFilesViewTestCase(ObjectPermissionTestMixin, TestCase):
-    """The Script Files tab writes declarations, so it carries the Script File permission."""
+    """The Script File selection writes declarations, so it carries the Script File permission."""
 
     @classmethod
     def setUpTestData(cls):
@@ -290,11 +293,11 @@ class ScriptProjectScriptFilesViewTestCase(ObjectPermissionTestMixin, TestCase):
         return reverse('plugins:netbox_scripts:scriptproject_script_files', args=[self.project.pk])
 
     def grant_both(self):
-        # The tab restricts the project queryset and writes declarations, so it needs both.
+        # The view restricts the project queryset and writes declarations, so it needs both.
         self.grant(ScriptProject, 'view', 'change')
         self.grant(ScriptFile, 'view', 'change', 'add')
 
-    def test_the_tab_lists_the_candidates(self):
+    def test_the_form_lists_the_candidates(self):
         self.grant_both()
         response = self.client.get(self.url())
         self.assertHttpStatus(response, 200)
@@ -333,7 +336,7 @@ class ScriptProjectScriptFilesViewTestCase(ObjectPermissionTestMixin, TestCase):
 
     def test_the_choices_reach_both_panes(self):
         # A MultiWidget carries no choices descriptor, so setting them on the field alone leaves
-        # both panes empty and the tab unusable.
+        # both panes empty and the form unusable.
         self.grant_both()
         ScriptFile.objects.create(project=self.project, source_path='deploy.py', enabled=True)
 
@@ -343,13 +346,27 @@ class ScriptProjectScriptFilesViewTestCase(ObjectPermissionTestMixin, TestCase):
         self.assertNotIn('tools/audit.py', selected)
         self.assertIn('deploy.py', selected)
 
-    def test_the_tab_offers_no_field_it_would_discard(self):
+    def test_the_form_offers_no_field_it_would_discard(self):
         # save() reconciles declarations and never saves the project, so an attribute field here
         # would take input and silently drop it.
+        site_code = CustomField.objects.create(name='site_code', type=CustomFieldTypeChoices.TYPE_TEXT)
+        site_code.object_types.set([ObjectType.objects.get_for_model(ScriptProject)])
         self.grant_both()
-        body = self.client.get(self.url()).content.decode()
-        for discarded in ('"id_owner"', '"id_owner_group"', '"id_comments"'):
-            self.assertNotIn(discarded, body)
+        form = self.client.get(self.url()).context['form']
+        self.assertEqual([field.name for field in form.visible_fields()], ['script_files'])
+
+    def test_a_required_custom_field_the_project_lacks_does_not_refuse_a_selection(self):
+        # Without a default, NetBox leaves the field unset on existing Projects.
+        team = CustomField.objects.create(name='team', type=CustomFieldTypeChoices.TYPE_TEXT, required=True)
+        team.object_types.set([ObjectType.objects.get_for_model(ScriptProject)])
+        self.grant_both()
+
+        response = self.client.post(self.url(), {'script_files_1': ['deploy.py']}, headers={'HX-Request': 'true'})
+
+        self.assertEqual(response.headers.get('HX-Redirect'), self.project.get_absolute_url())
+        self.project.refresh_from_db()
+        self.assertNotIn('team', self.project.custom_field_data)
+        self.assertTrue(self.project.script_files.filter(source_path='deploy.py', enabled=True).exists())
 
     def test_a_project_without_source_renders_an_empty_selection(self):
         self.grant_both()
@@ -357,12 +374,9 @@ class ScriptProjectScriptFilesViewTestCase(ObjectPermissionTestMixin, TestCase):
         url = reverse('plugins:netbox_scripts:scriptproject_script_files', args=[bare.pk])
         self.assertHttpStatus(self.client.get(url), 200)
 
-    def test_the_tab_says_what_saving_does_and_names_the_other_tab(self):
-        # ViewTab carries no description, so the line rides on the field's help text, which
-        # NetBox renders beneath the label.
+    def test_the_form_says_what_saving_does(self):
         self.grant_both()
         body = self.client.get(self.url()).content.decode()
-        # The whole sentence, because the tab bar renders the words "Revision Files" regardless.
         self.assertIn('Saving a change restages the source, and the Revision Files tab lists', body)
 
     def test_selection_respects_the_child_add_scope(self):
@@ -409,13 +423,121 @@ class ScriptProjectScriptFilesViewTestCase(ObjectPermissionTestMixin, TestCase):
 
         self.assertHttpStatus(response, 200)
         self.assertIn('imports as', response.content.decode())
-        # The view's atomic wraps form.save(), so the row written before the refusal rolls back.
         self.assertFalse(ScriptFile.objects.filter(project=project).exists())
         flush.assert_not_called()
 
+    def test_an_htmx_request_gets_the_selection_as_a_modal(self):
+        self.grant_both()
+
+        response = self.client.get(self.url(), headers={'HX-Request': 'true'})
+
+        self.assertHttpStatus(response, 200)
+        self.assertTemplateUsed(response, 'netbox_scripts/htmx/script_files_form.html')
+        self.assertTemplateNotUsed(response, 'generic/object_edit.html')
+        self.assertTemplateNotUsed(response, 'htmx/form.html')
+        self.assertIn('tools/audit.py', response.content.decode())
+
+    def test_a_refused_selection_stays_in_the_modal(self):
+        self.grant_both()
+        project = ScriptProject.objects.create(name='Modal Collision Project', key='modal-collision-project')
+        ScriptProjectRevision.objects.create(
+            project=project,
+            digest='7' * 64,
+            manifest=[{'path': path, 'size': 1, 'sha256': 'a' * 64} for path in ('deploy.py', 'deploy/__init__.py')],
+            status=RevisionStatusChoices.MATERIALIZED,
+        )
+        url = reverse('plugins:netbox_scripts:scriptproject_script_files', args=[project.pk])
+
+        response = self.client.post(
+            url, {'script_files_1': ['deploy.py', 'deploy/__init__.py']}, headers={'HX-Request': 'true'}
+        )
+
+        self.assertHttpStatus(response, 200)
+        self.assertTemplateUsed(response, 'netbox_scripts/htmx/script_files_form.html')
+        self.assertIn('imports as', response.content.decode())
+        self.assertFalse(ScriptFile.objects.filter(project=project).exists())
+
+    def test_a_field_refusal_shows_beside_a_non_field_one(self):
+        self.grant_both()
+        project = ScriptProject.objects.create(name='Modal Stale Project', key='modal-stale-project')
+        ScriptProjectRevision.objects.create(
+            project=project,
+            digest='6' * 64,
+            manifest=[{'path': 'my-file.py', 'size': 1, 'sha256': 'a' * 64}],
+            status=RevisionStatusChoices.MATERIALIZED,
+        )
+        url = reverse('plugins:netbox_scripts:scriptproject_script_files', args=[project.pk])
+
+        # An initialization time before the Project's last update makes NetBox also refuse the form as stale.
+        response = self.client.post(
+            url, {'script_files_1': ['my-file.py'], '_init_time': '1'}, headers={'HX-Request': 'true'}
+        )
+
+        content = response.content.decode()
+        self.assertTemplateUsed(response, 'netbox_scripts/htmx/script_files_form.html')
+        self.assertIn('has been modified since the form was rendered', content)
+        # Once, in the alert, with no inline copy.
+        self.assertEqual(content.count('is not a valid Python identifier'), 1)
+
+    def test_a_path_refusal_and_a_module_name_clash_show_together(self):
+        self.grant_both()
+        project = ScriptProject.objects.create(name='Modal Refusals Project', key='modal-refusals-project')
+        paths = ('deploy.py', 'deploy/__init__.py', 'my-file.py')
+        ScriptProjectRevision.objects.create(
+            project=project,
+            digest='5' * 64,
+            manifest=[{'path': path, 'size': 1, 'sha256': 'a' * 64} for path in paths],
+            status=RevisionStatusChoices.MATERIALIZED,
+        )
+        url = reverse('plugins:netbox_scripts:scriptproject_script_files', args=[project.pk])
+
+        response = self.client.post(url, {'script_files_1': list(paths)}, headers={'HX-Request': 'true'})
+
+        content = response.content.decode()
+        self.assertIn('imports as', content)
+        self.assertIn('is not a valid Python identifier', content)
+        self.assertFalse(ScriptFile.objects.filter(project=project).exists())
+
+    def test_a_refusal_while_saving_stays_in_the_modal(self):
+        self.grant(ScriptProject, 'view', 'change')
+        self.grant(ScriptFile, 'change')
+        self.grant(ScriptFile, 'add', constraints={'project_id': self.project.pk + 1000})
+
+        response = self.client.post(self.url(), {'script_files_1': ['deploy.py']}, headers={'HX-Request': 'true'})
+
+        self.assertHttpStatus(response, 200)
+        self.assertTemplateUsed(response, 'netbox_scripts/htmx/script_files_form.html')
+        self.assertIn('object-level permissions violation', response.content.decode())
+        self.assertFalse(self.project.script_files.exists())
+
+    def test_a_saved_selection_reloads_the_project_page(self):
+        self.grant_both()
+
+        response = self.client.post(self.url(), {'script_files_1': ['deploy.py']}, headers={'HX-Request': 'true'})
+
+        self.assertHttpStatus(response, 200)
+        self.assertEqual(response.headers.get('HX-Redirect'), self.project.get_absolute_url())
+        self.assertNotIn('HX-Location', response.headers)
+        self.assertTrue(self.project.script_files.filter(source_path='deploy.py', enabled=True).exists())
+
+    def test_a_selection_opened_from_the_revision_files_tab_returns_there(self):
+        self.grant_both()
+        tab = reverse('plugins:netbox_scripts:scriptproject_files', args=[self.project.pk])
+        query = urlencode({'return_url': tab})
+        opened = f'{self.url()}?{query}'
+
+        modal = self.client.get(opened, headers={'HX-Request': 'true'}).content.decode()
+        refused = self.client.post(opened, {'script_files_1': ['nowhere.py']}, headers={'HX-Request': 'true'})
+        response = self.client.post(opened, {'script_files_1': ['deploy.py']}, headers={'HX-Request': 'true'})
+
+        self.assertIn(f'hx-post="{opened}"', modal)
+        # A refusal keeps the address for the corrected retry.
+        self.assertIn(f'hx-post="{opened}"', refused.content.decode())
+        self.assertEqual(response.headers.get('HX-Redirect'), tab)
+
 
 class ScriptProjectSourceStateViewTestCase(ObjectPermissionTestMixin, DisabledButtonTestMixin, TestCase):
-    """The detail view surfaces source state, revision history, and the add-script action."""
+    """The detail view surfaces source state, revision history, and the add-script and selection actions."""
 
     @classmethod
     def setUpTestData(cls):
@@ -559,6 +681,16 @@ class ScriptProjectSourceStateViewTestCase(ObjectPermissionTestMixin, DisabledBu
             url = reverse(f'plugins:netbox_scripts:scriptproject_{name}', args=[self.project.pk])
             self.assertNotIn(url, body)
 
+    def test_the_revisions_tab_comes_before_the_revision_files_tab(self):
+        self.grant(ScriptProject, 'view')
+        self.grant(ScriptProjectRevision, 'view')
+        revisions = reverse('plugins:netbox_scripts:scriptproject_revisions', args=[self.project.pk])
+        files = reverse('plugins:netbox_scripts:scriptproject_files', args=[self.project.pk])
+
+        body = self.body()
+
+        self.assertLess(body.index(revisions), body.index(files))
+
     def test_the_history_tab_hides_a_revision_the_grant_excludes(self):
         # Core restricts every ObjectChildrenView's children, and this tab did not.
         other = ScriptProjectRevision.objects.create(
@@ -650,6 +782,45 @@ class ScriptProjectSourceStateViewTestCase(ObjectPermissionTestMixin, DisabledBu
         self.assertHttpStatus(response, 200)
         self.assertIn('reconciled from its Data Source rather than uploaded', response.content.decode())
         self.assertFalse(ScriptProjectRevision.objects.filter(project=synced).exists())
+
+    def test_the_select_script_files_action_links_to_the_selection_route(self):
+        self.grant(ScriptProject, 'view', 'change')
+        self.grant(ScriptFile, 'change')
+        expected = reverse('plugins:netbox_scripts:scriptproject_script_files', args=[self.project.pk])
+
+        body = self.body()
+
+        self.assertIn('Select Script Files', body)
+        self.assertIn(f'hx-get="{expected}"', body)
+
+    def test_the_select_script_files_action_is_offered_on_a_data_source_project(self):
+        self.grant(ScriptProject, 'view', 'change')
+        self.grant(ScriptFile, 'change')
+        synced = self.synchronized_project()
+        expected = reverse('plugins:netbox_scripts:scriptproject_script_files', args=[synced.pk])
+
+        self.assertIn(f'hx-get="{expected}"', self.client.get(synced.get_absolute_url()).content.decode())
+
+    def test_the_select_script_files_action_is_inert_without_the_script_file_change_permission(self):
+        self.grant(ScriptProject, 'view', 'change')
+        expected = reverse('plugins:netbox_scripts:scriptproject_script_files', args=[self.project.pk])
+
+        body = self.body()
+
+        self.assertIn('Select Script Files', body)
+        self.assertNotIn(expected, body)
+        self.assertDisabledButtonTooltip(body, 'Selecting Script Files requires the Script File change permission.')
+
+    def test_the_select_script_files_action_is_hidden_without_the_change_permission(self):
+        # The Script File half is granted so the inert branch cannot satisfy the assertion for us.
+        self.grant(ScriptProject, 'view')
+        self.grant(ScriptFile, 'change')
+        expected = reverse('plugins:netbox_scripts:scriptproject_script_files', args=[self.project.pk])
+
+        body = self.body()
+
+        self.assertNotIn('Select Script Files', body)
+        self.assertNotIn(expected, body)
 
 
 @override_settings(STORAGES=ACTIVATE_STORAGES)

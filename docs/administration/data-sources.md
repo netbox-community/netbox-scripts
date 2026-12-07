@@ -25,8 +25,9 @@ directories. They cannot use the same directory or contain one another's
 directories. A Project at the Data Source root contains every other path, so it
 must be the only Project on that source.
 
-Before its first synchronization, a new Project has no source. Its Script Files
-tab is still available because candidates come from the Data Source's file inventory.
+Before its first synchronization, a new Project has no source. You can still
+choose **Select Script Files**, because candidates come from the Data Source's
+file inventory.
 
 ## What a synchronization does
 
@@ -59,20 +60,22 @@ compliant revision is activated. Synchronize the Data Source or select
 
 ## Select Script Files
 
-A new Python file becomes a **candidate**. Select it and save the Script Files
-tab to declare it as a file used for discovery. Synchronization does not change
-your selection. Selected files can still import undeclared helpers, as described
+A new Python file becomes a **candidate**. Choose **Select Script Files** on the
+Project's page, select the file and save to declare it as a file used for
+discovery. Synchronization does not change your selection. Selected files can
+still import undeclared helpers, as described
 in [Authoring](../user-guide/authoring.md#publishing-scripts-from-a-project).
 
-When the source contains exactly one importable module, the tab selects it by
+When the source contains exactly one importable module, the form selects it by
 default. The default alone creates no declaration and publishes no Script. Save
-the tab to confirm it. Clearing that selection and saving writes no declaration,
-so the default appears again the next time you open the tab.
+the form to confirm it. Clearing that selection and saving writes no declaration,
+so the default appears again the next time you open the form.
 
 Each revision freezes the enabled Script File declarations. Saving a changed
 selection applies it to the source the Project already holds, creating or reusing
 a revision for that content and selection. Validation and any policy-driven
-activation run in the background. The tab reports that work is in progress.
+activation run in the background. **Source state** on the Project's page reports
+that work is in progress.
 
 An unchanged selection stages and queues nothing.
 
@@ -133,8 +136,9 @@ Deleting a selected Script File from the source makes the next revision invalid.
 The revision's selection still names that path, so validation cannot import it
 and reports the missing file.
 
-The previous active revision stays in service. Check **Source state**, the
-**Revisions** tab and the **Script Files** tab for the failure details.
+The previous active revision stays in service. Check **Source state** and the
+**Revisions** tab for the failure details. **Select Script Files** reports the
+deleted path as missing from the source.
 
 If the file was removed intentionally, deselect it and reconcile again.
 

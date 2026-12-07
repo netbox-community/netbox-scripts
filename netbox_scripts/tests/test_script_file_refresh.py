@@ -64,7 +64,7 @@ def two_script_file_project(key='deploy-devices', **kwargs):
 
 @override_settings(STORAGES=IN_MEMORY_STORAGES)
 class ScriptFileRefreshEnqueueTestCase(TestCase):
-    """What the tab leaves behind for a worker to pick up."""
+    """What a saved selection leaves behind for a worker to pick up."""
 
     def setUp(self):
         self.enterContext(mock.patch.object(RevisionValidationJob, 'enqueue_validation', return_value=None))
@@ -318,7 +318,7 @@ class ProjectScriptFileRefreshJobTestCase(TestCase):
 
 @override_settings(STORAGES=IN_MEMORY_STORAGES)
 class ScriptFilesFormTestCase(TestCase):
-    """The tab enqueues a refresh only when the selection actually moved."""
+    """The form enqueues a refresh only when the selection actually moved."""
 
     def setUp(self):
         self.enterContext(mock.patch.object(RevisionValidationJob, 'enqueue_validation', return_value=None))

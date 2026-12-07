@@ -17,7 +17,7 @@ from utilities.forms.widgets import HTMXSelect, SplitMultiSelectWidget
 from ...choices import ProjectSourceTypeChoices
 from ...ingestion import check_upload_conflicts, ingest_upload, prepare_upload, uploaded_source_path
 from ...jobs import ProjectScriptFileRefreshJob
-from ...models import ScriptProject
+from ...models import ScriptFile, ScriptProject
 from ...permissions import SOURCE_REFUSAL, unpermitted_source_moves
 from ...storage import config
 from ...storage.exceptions import StorageError, UnsafePathError
@@ -260,11 +260,12 @@ class ScriptProjectScriptFilesForm(PrimaryModelForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         # This form reconciles child declarations and never saves the project itself, so the
-        # attribute fields the base form contributes would accept input and then be discarded.
-        # They belong on the edit form, where saving them means something.
-        for name in ('owner', 'owner_group', 'comments'):
+        # attribute and changelog message fields the base form contributes would accept input and
+        # then be discarded. They belong on the edit form, where saving them means something.
+        for name in ('owner', 'owner_group', 'comments', 'tags', 'changelog_message'):
             self.fields.pop(name, None)
         declared = {script_file.source_path: script_file for script_file in self.instance.script_files.all()}
+        self._declared_paths = frozenset(declared)
         candidates = set(self.instance.script_file_candidates())
         # Only an uploaded project can have a path the served tree lacks and a stored revision
         # holds: for a Data Source the candidates come from the live directory.
@@ -279,6 +280,10 @@ class ScriptProjectScriptFilesForm(PrimaryModelForm):
         # two panes. A MultiWidget forwards neither to the other, so both are set.
         field.choices = choices
         field.widget = SplitMultiSelectWidget(choices=choices)
+        # NetBox's widget labels its panes visually only, so each gets a name for assistive technology.
+        available, selected = field.widget.widgets
+        available.attrs['aria-label'] = _('Available Script Files')
+        selected.attrs['aria-label'] = _('Selected Script Files')
         enabled = [path for path, script_file in declared.items() if script_file.enabled]
         # No declaration rather than none enabled, or a deselection would be undone.
         if not declared and len(candidates) == 1:
@@ -286,6 +291,13 @@ class ScriptProjectScriptFilesForm(PrimaryModelForm):
             if _declaration_error(sole) is None:
                 enabled = [sole]
         self.initial['script_files'] = enabled
+
+    def _get_custom_fields(self, content_type):
+        """Return no custom fields, since the selection never saves the Project and would discard their input."""
+        return []
+
+    def _post_clean(self):
+        """Skip the Project's model validation, since the selection never saves the Project."""
 
     def _grouped_choices(self, declared, candidates, awaiting):
         """Return the selectable paths as optgroups, one per directory they sit in."""
@@ -321,11 +333,18 @@ class ScriptProjectScriptFilesForm(PrimaryModelForm):
     def clean_script_files(self):
         """Refuse a selected path no declaration of it could be stored under, naming each reason."""
         selection = self.cleaned_data['script_files']
-        errors = [
-            _('{path}: {reason}').format(path=path, reason=reason)
-            for path in sorted(selection)
-            if (reason := _declaration_error(path)) is not None
-        ]
+        siblings = sorted(self._declared_paths)
+        errors = []
+        for path in sorted(selection):
+            reason = _declaration_error(path)
+            # Checked as saving declares new paths: in order, each beside those accepted before it, so a clash
+            # shows with every other refusal.
+            if reason is None and path not in self._declared_paths:
+                reason = ScriptFile.path_conflict(path, siblings)
+                if reason is None:
+                    siblings.append(path)
+            if reason is not None:
+                errors.append(_('{path}: {reason}').format(path=path, reason=reason))
         if errors:
             raise ValidationError(errors)
         return selection

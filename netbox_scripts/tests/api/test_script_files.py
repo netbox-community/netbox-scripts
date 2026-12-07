@@ -80,6 +80,24 @@ class ScriptFilesAPITestCase(APITestCase):
         response = self.client.put(self.url(), {'paths': 'deploy.py'}, format='json', **self.header)
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
+    def test_put_names_the_path_a_module_name_clash_refuses(self):
+        self.allow_writes()
+        project = ScriptProject.objects.create(name='Clash Project', key='clash-project')
+        ScriptProjectRevision.objects.create(
+            project=project,
+            digest='b' * 64,
+            manifest=[{'path': path, 'size': 1, 'sha256': 'a' * 64} for path in ('deploy.py', 'deploy/__init__.py')],
+            status=RevisionStatusChoices.MATERIALIZED,
+        )
+        url = reverse('plugins-api:netbox_scripts-api:scriptproject-script-files', args=[project.pk])
+
+        response = self.client.put(url, {'paths': ['deploy.py', 'deploy/__init__.py']}, format='json', **self.header)
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(list(response.data), ['source_path'])
+        self.assertIn('deploy/__init__.py: This path imports as "deploy"', response.data['source_path'][0])
+        self.assertFalse(project.script_files.exists())
+
     def test_put_needs_the_script_file_permission(self):
         self.add_permissions(
             'netbox_scripts.view_scriptproject',
@@ -90,7 +108,7 @@ class ScriptFilesAPITestCase(APITestCase):
         self.assertFalse(self.project.script_files.exists())
 
     def test_a_put_that_changes_the_selection_enqueues_a_refresh(self):
-        # The tab and the API must not disagree about what saving a selection does, so both
+        # The form and the API must not disagree about what saving a selection does, so both
         # apply it to the stored source rather than only writing the declarations.
         self.allow_writes()
         with mock.patch.object(ProjectScriptFileRefreshJob, 'enqueue_refresh') as enqueue:

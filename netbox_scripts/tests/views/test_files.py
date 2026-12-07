@@ -1,5 +1,6 @@
 from datetime import timedelta
 from unittest import mock
+from urllib.parse import urlencode
 
 from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
@@ -13,7 +14,11 @@ from netbox_scripts.constants import MAX_SOURCE_DISPLAY_SIZE
 from netbox_scripts.models import NetBoxScript, ScriptFile, ScriptProject, ScriptProjectRevision
 from netbox_scripts.storage import config, service
 from netbox_scripts.storage.paths import revision_key
-from netbox_scripts.tests.plugin_testing import IN_MEMORY_STORAGES, ObjectPermissionTestMixin
+from netbox_scripts.tests.plugin_testing import (
+    IN_MEMORY_STORAGES,
+    DisabledButtonTestMixin,
+    ObjectPermissionTestMixin,
+)
 from netbox_scripts.ui import ScriptFileDiscoveryPanel, ScriptFilePanel, ScriptProjectRevisionFilePanel
 from utilities.testing import TestCase, create_test_user
 
@@ -44,7 +49,7 @@ def rejected_revision(project):
     )
 
 
-class ScriptProjectFilesViewTestCase(ObjectPermissionTestMixin, TestCase):
+class ScriptProjectFilesViewTestCase(ObjectPermissionTestMixin, DisabledButtonTestMixin, TestCase):
     """The Revision Files tab lists the current revision's manifest with the live declaration state."""
 
     @classmethod
@@ -279,7 +284,42 @@ class ScriptProjectFilesViewTestCase(ObjectPermissionTestMixin, TestCase):
         self.assertIn('a' * 12, body)
         self.assertNotIn('a' * 64, body)
         self.assertIn(self.revision.get_absolute_url(), body)
-        self.assertIn(reverse('plugins:netbox_scripts:scriptproject_script_files', args=[self.project.pk]), body)
+
+    def test_the_tab_offers_the_select_script_files_action(self):
+        self.grant(ScriptProject, 'view', 'change')
+        self.grant(ScriptProjectRevision, 'view')
+        self.grant(ScriptFile, 'change')
+        url = reverse('plugins:netbox_scripts:scriptproject_script_files', args=[self.project.pk])
+        tab = self.url(self.project)
+        query = urlencode({'return_url': tab})
+
+        body = self.client.get(tab).content.decode()
+
+        # NetBox gives a child tab's actions its path as return_url, so a save comes back here.
+        self.assertIn(f'hx-get="{url}?{query}"', body)
+
+    def test_the_select_script_files_action_is_inert_without_the_script_file_change_permission(self):
+        self.grant(ScriptProject, 'view', 'change')
+        self.grant(ScriptProjectRevision, 'view')
+        url = reverse('plugins:netbox_scripts:scriptproject_script_files', args=[self.project.pk])
+
+        body = self.client.get(self.url(self.project)).content.decode()
+
+        self.assertIn('Select Script Files', body)
+        self.assertNotIn(url, body)
+        self.assertDisabledButtonTooltip(body, 'Selecting Script Files requires the Script File change permission.')
+
+    def test_the_select_script_files_action_is_hidden_without_the_change_permission(self):
+        # The Script File half is granted so the inert branch cannot satisfy the assertion for us.
+        self.grant(ScriptProject, 'view')
+        self.grant(ScriptProjectRevision, 'view')
+        self.grant(ScriptFile, 'change')
+        url = reverse('plugins:netbox_scripts:scriptproject_script_files', args=[self.project.pk])
+
+        body = self.client.get(self.url(self.project)).content.decode()
+
+        self.assertNotIn('Select Script Files', body)
+        self.assertNotIn(url, body)
 
     def test_the_line_is_absent_from_a_project_holding_no_revision(self):
         self.grant(ScriptProject, 'view')

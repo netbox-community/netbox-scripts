@@ -662,7 +662,7 @@ class ScriptFileTestCase(PluginTestCases.NestedObjectViewTestCase):
 # Without view permission, the edit form's disabled Project field fails validation.
 @override_settings(EXEMPT_VIEW_PERMISSIONS=['*'], EXEMPT_EXCLUDE_MODELS=[])
 class ScriptFileSelectionViewTestCase(ObjectPermissionTestMixin, TestCase):
-    """Enabling or disabling a Script File on its edit page follows its Project's Script Files tab."""
+    """Enabling or disabling a Script File on its edit page follows its Project's Script File selection."""
 
     @classmethod
     def setUpTestData(cls):

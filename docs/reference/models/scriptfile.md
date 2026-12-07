@@ -33,8 +33,8 @@ source file moves or is renamed.
 
 ## Renaming or moving a script file
 
-After a source file moves, its new path appears as a candidate on the Project's
-**Script Files** tab and the old path is reported as missing:
+After a source file moves, **Select Script Files** on the Project's page offers
+its new path as a candidate and reports the old path as missing:
 
 1. Select the new path. A new declaration starts at `pending` until validation.
 2. Deselect the old path. This sets its `enabled` field to `false`.
@@ -71,10 +71,11 @@ when that revision holds the path and you have
 | REST | `/api/plugins/netbox-scripts/script-files/` |
 | GraphQL | `netbox_script_file` / `netbox_script_file_list` |
 
-Use the Project's **Script Files** tab to select from importable modules at any
-directory depth. Candidates are grouped by directory, with top-level files
-under `.`, the Project root. Each option shows its filename, so you do not need
-to type a path. The Project selection is also available over REST:
+Choose **Select Script Files** on the Project's page to select from importable
+modules at any directory depth. Candidates are grouped by directory, with
+top-level files under `.`, the Project root. Each option shows its filename, so
+you do not need to type a path. The Project selection is also available over
+REST:
 
 ```text
 GET  /api/plugins/netbox-scripts/projects/<id>/script-files/
@@ -101,7 +102,7 @@ available on the Script File list endpoint.
 
 Enabling or disabling a Script File on its edit page or through the REST
 endpoint, single or bulk, changes the Project's selection. It requires Project
-`change` and queues the same refresh as the **Script Files** tab. Other edits
+`change` and queues the same refresh as **Select Script Files**. Other edits
 need Script File `change` only.
 
 Discovery fields are readable and filterable, but cannot be changed through

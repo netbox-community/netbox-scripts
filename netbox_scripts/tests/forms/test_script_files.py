@@ -106,6 +106,11 @@ class ScriptFileSelectionTestCase(TestCase):
             [('.', ['deploy.py']), ('(root)', ['(root)/deploy.py'])],
         )
 
+    def test_both_panes_carry_an_accessible_name(self):
+        available, selected = ScriptProjectScriptFilesForm(instance=self.project).fields['script_files'].widget.widgets
+        self.assertEqual(str(available.attrs.get('aria-label')), 'Available Script Files')
+        self.assertEqual(str(selected.attrs.get('aria-label')), 'Selected Script Files')
+
     def test_a_lone_candidate_starts_selected(self):
         project = self.single_candidate_project('lone-candidate')
 
@@ -120,7 +125,7 @@ class ScriptFileSelectionTestCase(TestCase):
 
     def test_a_deselected_lone_candidate_stays_deselected(self):
         # The guard is a declaration existing, not one being enabled: keying on enabled would
-        # undo the operator's deselection every time the tab was reopened.
+        # undo the operator's deselection every time the form was reopened.
         project = self.single_candidate_project('deselected-candidate')
         ScriptFile.objects.create(project=project, source_path='only.py', enabled=False)
 
@@ -271,7 +276,7 @@ class ScriptFileSelectionTestCase(TestCase):
         self.assertIn('reserved Python keyword', form.errors['script_files'][0])
 
     def test_a_lone_candidate_that_cannot_be_declared_does_not_start_selected(self):
-        # Otherwise the tab opens with a selection an unmodified Save cannot accept.
+        # Otherwise the form opens with a selection an unmodified Save cannot accept.
         project = self.undeclarable_project('lone-undeclarable', 'my-file.py')
 
         form = ScriptProjectScriptFilesForm(instance=project)
@@ -279,14 +284,34 @@ class ScriptFileSelectionTestCase(TestCase):
         self.assertEqual(form.initial['script_files'], [])
         self.assertIn('my-file.py', self.paths(form))
 
-    def test_two_selected_paths_with_one_module_name_abort_the_request(self):
+    def test_two_selected_paths_with_one_module_name_are_refused_by_name(self):
         project = self.undeclarable_project('module-collision', 'deploy.py', 'deploy/__init__.py')
         form = ScriptProjectScriptFilesForm(
             data={'script_files_1': ['deploy.py', 'deploy/__init__.py']}, instance=project
         )
+
+        self.assertFalse(form.is_valid())
+        self.assertEqual(len(form.errors['script_files']), 1)
+        self.assertIn('deploy/__init__.py: This path imports as "deploy"', form.errors['script_files'][0])
+
+    def test_a_refused_path_does_not_refuse_the_paths_after_it(self):
+        project = self.undeclarable_project('cascade', 'Lib/new.py', 'lib/another.py', 'lib/existing.py')
+        ScriptFile.objects.create(project=project, source_path='lib/existing.py', enabled=True)
+        form = ScriptProjectScriptFilesForm(data={'script_files_1': ['Lib/new.py', 'lib/another.py']}, instance=project)
+
+        self.assertFalse(form.is_valid())
+        errors = form.errors['script_files']
+        self.assertEqual(len(errors), 1)
+        self.assertIn('Lib/new.py: This path collides with script file "lib/existing.py"', errors[0])
+
+    def test_a_clash_declared_after_validation_aborts_the_request(self):
+        project = self.undeclarable_project('late-collision', 'deploy.py', 'deploy/__init__.py')
+        form = ScriptProjectScriptFilesForm(data={'script_files_1': ['deploy/__init__.py']}, instance=project)
         self.assertTrue(form.is_valid(), form.errors)
+        # Another request declares the sibling before this one saves.
+        ScriptFile.objects.create(project=project, source_path='deploy.py', enabled=True)
 
         with self.assertRaises(AbortRequest) as caught:
             form.save()
 
-        self.assertIn('imports as "deploy"', caught.exception.message)
+        self.assertIn('deploy/__init__.py: This path imports as "deploy"', caught.exception.message)

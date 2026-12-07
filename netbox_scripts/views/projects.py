@@ -38,7 +38,7 @@ from ..forms import (
 )
 from ..jobs import ProjectReconciliationJob
 from ..models import ScriptProject, ScriptProjectRevision
-from ..object_actions import ActivateRevision, AddScript, ReconcileSource, RepairScripts
+from ..object_actions import ActivateRevision, AddScript, ReconcileSource, RepairScripts, SelectScriptFiles
 from ..permissions import GATED_SOURCE_FIELDS, refuse_unpermitted_source_change
 from ..storage.exceptions import ActivationError, RevisionCorruptError, StorageError
 from ..storage.locks import project_lock, project_write_lock
@@ -69,9 +69,18 @@ class ScriptProjectView(generic.ObjectView):
 
     # The state panel reads six fields off current_revision, which is active_revision first.
     queryset = ScriptProject.objects.select_related('data_source', 'active_revision')
-    # Workflow order: add source, then put it in service. Only one of the first two ever renders,
-    # each for the source type it belongs to.
-    actions = (AddScript, ReconcileSource, ActivateRevision, RepairScripts, CloneObject, EditObject, DeleteObject)
+    # Workflow order: add source, select its Script Files, then put it in service. Only one of the
+    # first two ever renders, each for the source type it belongs to.
+    actions = (
+        AddScript,
+        ReconcileSource,
+        SelectScriptFiles,
+        ActivateRevision,
+        RepairScripts,
+        CloneObject,
+        EditObject,
+        DeleteObject,
+    )
     template_name = 'generic/object.html'
     layout = layout.SimpleLayout(
         left_panels=[
@@ -291,7 +300,7 @@ class ScriptProjectRevisionsView(generic.ObjectChildrenView):
         # The badge callable never receives the request, so the tab carries the permission and
         # core skips rendering it entirely rather than showing a count over an empty table.
         permission='netbox_scripts.view_scriptprojectrevision',
-        weight=600,
+        weight=500,
     )
 
     def get_children(self, request, parent):
@@ -305,14 +314,22 @@ class ScriptProjectScriptFilesView(generic.ObjectEditView):
 
     queryset = ScriptProject.objects.select_related('data_source')
     form = ScriptProjectScriptFilesForm
-    tab = ViewTab(
-        label=_('Script Files'),
-        badge=lambda obj: obj.script_files.filter(enabled=True).count(),
-        weight=500,
-    )
+    htmx_template_name = 'netbox_scripts/htmx/script_files_form.html'
 
     # The project's change permission is what restrict() needs, and the selection writes Script Files.
     additional_permissions = ('netbox_scripts.change_scriptfile',)
+
+    def post(self, request, *args, **kwargs):
+        """Save the selection, keeping an htmx refusal in the modal and reloading the page that opened it."""
+        if not request.htmx:
+            return super().post(request, *args, **kwargs)
+        self.template_name = self.htmx_template_name
+        response = super().post(request, *args, **kwargs)
+        # A full reload, as NetBox's dashboard modals answer. htmx would act on HX-Location first.
+        if location := response.headers.get('HX-Location'):
+            response.headers['HX-Redirect'] = location
+            del response.headers['HX-Location']
+        return response
 
 
 @register_model_view(ScriptProject, 'files', path='revision-files')
@@ -327,7 +344,7 @@ class ScriptProjectFilesView(generic.ObjectChildrenView):
     queryset = ScriptProject.objects.select_related('active_revision')
     template_name = 'netbox_scripts/scriptproject_revision_files.html'
     table = ScriptProjectFileTable
-    actions = ()
+    actions = (SelectScriptFiles,)
     tab = ViewTab(
         label=_('Revision Files'),
         badge=lambda obj: obj.current_revision.file_count if obj.current_revision else 0,

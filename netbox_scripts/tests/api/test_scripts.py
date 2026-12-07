@@ -412,7 +412,7 @@ class ScriptFileAPIViewTestCase(PluginAPIViewTestCases.NestedObjectAPIViewTestCa
 
 
 class ScriptFileSelectionAPITestCase(ObjectPermissionTestMixin, APITestCase):
-    """Enabling or disabling a Script File over REST follows its Project's Script Files tab."""
+    """Enabling or disabling a Script File over REST follows its Project's Script File selection."""
 
     @classmethod
     def setUpTestData(cls):
@@ -503,7 +503,7 @@ class ScriptFileSelectionAPITestCase(ObjectPermissionTestMixin, APITestCase):
         stale = ScriptFile.objects.get(pk=self.first.pk)
         ScriptFile.objects.filter(pk=self.first.pk).update(enabled=False)
 
-        # The view's load is patched to hand back a copy taken before the tab disabled the file.
+        # The view's load is patched to hand back a copy taken before the selection form disabled the file.
         with mock.patch.object(ScriptFileViewSet, 'get_object_with_snapshot', return_value=stale):
             response = self.patch(self.first, {'description': 'Edited'})
 
@@ -529,7 +529,7 @@ class ScriptFileSelectionAPITestCase(ObjectPermissionTestMixin, APITestCase):
 
 
 class ScriptFileBackgroundSelectionAPITestCase(RQQueueTestMixin, APITestCase):
-    """A background bulk update of Script Files follows the Script Files tab's rules too."""
+    """A background bulk update of Script Files follows the Script File selection's rules too."""
 
     @classmethod
     def setUpTestData(cls):

@@ -271,7 +271,7 @@ def declare_script_file(project, path, using, *, user=None):
 @contextmanager
 def script_file_edit(script_file, *, user, queued_project_ids=None):
     """
-    Guard one Script File save by the rules of its Project's Script Files tab.
+    Guard one Script File save by the rules of its Project's Script File selection.
 
     Raises PermissionsViolation before anything is written when the edit moves enabled and the user may not change
     the Project or the stored Script File. After the save, a move queues the Project's refresh unless its pk is

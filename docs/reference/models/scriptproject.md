@@ -46,10 +46,10 @@ activation are [Scripts](netboxscript.md).
 | REST | `/api/plugins/netbox-scripts/projects/` |
 | GraphQL | `netbox_script_project` / `netbox_script_project_list` |
 
-The **Script Files** tab selects the source modules used for discovery. The
-Project's detail page lists its declarations. REST provides the same selection
-operation at `projects/<id>/script-files/`. See [Script File](scriptfile.md#api)
-for its request format and permissions.
+Use **Select Script Files** on the Project's page to choose the source modules
+used for discovery. The **Script Files** panel lists the declarations. REST
+provides the same selection operation at `projects/<id>/script-files/`. See
+[Script File](scriptfile.md#api) for its request format and permissions.
 
 REST also offers the Project's lifecycle actions. Each is a `POST` to
 `projects/<id>/<action>/` and requires the Project permission shown, including
@@ -85,10 +85,10 @@ sequence a pipeline follows.
 
 The **Revision Files** tab lists each file in the current revision, with its
 size, short checksum and enabled Script File status. It identifies the revision
-being displayed and links to the selection tab. A missing declared path is
-labelled to distinguish a file absent from the source from one waiting in the
-accepted source, which is not active yet. The tab is empty until a revision
-contains stored source. Each stored file's path opens its
+being displayed and offers **Select Script Files** as well. A missing declared
+path is labelled to distinguish a file absent from the source from one waiting
+in the accepted source, which is not active yet. The tab is empty until a
+revision contains stored source. Each stored file's path opens its
 [page](scriptprojectrevision.md#source-files), where the **Source** tab shows
 the text.
 

@@ -456,18 +456,12 @@ class ScriptFile(PrimaryModel):
         """Return the alias this instance's persisted state should be read from."""
         return self._state.db or router.db_for_read(type(self), instance=self)
 
-    def _sibling_path_conflict(self):
-        """Return the error for a sibling declaration this path cannot coexist with, or None."""
+    @staticmethod
+    def path_conflict(path, siblings):
+        """Return why an importable path cannot be declared beside the sibling paths of its project, or None."""
         # Per node, because "Lib/deploy.py" against "lib/audit.py" collides in the directory.
-        mine = case_insensitive_nodes(self.source_path)
-        dotted = source_path_to_dotted_name(self.source_path)
-        siblings = (
-            type(self)
-            .objects.using(self._read_alias())
-            .filter(project=self.project_id)
-            .exclude(pk=self.pk)
-            .values_list('source_path', flat=True)
-        )
+        mine = case_insensitive_nodes(path)
+        dotted = source_path_to_dotted_name(path)
         for other_path in siblings:
             for form, node in case_insensitive_nodes(other_path).items():
                 if form in mine and mine[form] != node:
@@ -483,3 +477,14 @@ class ScriptFile(PrimaryModel):
             except ValidationError:
                 continue  # A sibling that cannot import claims no module name.
         return None
+
+    def _sibling_path_conflict(self):
+        """Return the error for a sibling declaration this path cannot coexist with, or None."""
+        siblings = (
+            type(self)
+            .objects.using(self._read_alias())
+            .filter(project=self.project_id)
+            .exclude(pk=self.pk)
+            .values_list('source_path', flat=True)
+        )
+        return self.path_conflict(self.source_path, siblings)

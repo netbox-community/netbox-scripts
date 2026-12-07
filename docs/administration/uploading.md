@@ -198,15 +198,17 @@ it selected. Its **Files** tab lists every file and marks the selected ones, and
 each file opens a read-only
 [page](../reference/models/scriptprojectrevision.md#source-files) with its source
 on a **Source** tab. To read the source an earlier run used, find the digest its result names on the
-**Revisions** tab. The Project's **Script Files** tab shows declarations and
+**Revisions** tab. The Project's **Script Files** panel shows declarations and
 their discovery results.
 
 ### Select Script Files
 
-Saving a changed Script File selection applies it to the source the Project
-already holds. The revision captures that selection, is validated, and is activated
-if the Project's policy allows. This work runs in the background, so the tab reports
-that it is in progress rather than showing a final result immediately.
+Choose **Select Script Files** on the Project's page to change which source
+files are used for discovery. Saving a changed selection applies it to the
+source the Project already holds. The revision captures that selection, is
+validated, and is activated if the Project's policy allows. This work runs in
+the background, so **Source state** on the Project's page reports that it is
+in progress rather than showing a final result immediately.
 
 Saving an unchanged selection stages and queues nothing. Revision identity combines
 source content with the selected Script Files.

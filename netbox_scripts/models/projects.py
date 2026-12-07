@@ -400,7 +400,16 @@ class ScriptProject(PrimaryModel):
             created = []
             for path in sorted(selected.difference(existing)):
                 item = ScriptFile(project=self, source_path=path, enabled=True)
-                item.full_clean()
+                try:
+                    item.full_clean()
+                except ValidationError as error:
+                    # A selection holds several paths, so each refusal names the one it concerns.
+                    raise ValidationError(
+                        {
+                            field: [_('{path}: {reason}').format(path=path, reason=reason) for reason in reasons]
+                            for field, reasons in error.message_dict.items()
+                        }
+                    ) from error
                 item.save(using=using)
                 created.append(item.pk)
             for path, item in existing.items():
@@ -531,7 +540,7 @@ class ScriptProject(PrimaryModel):
         """Return every project-relative path of the source this project currently has."""
         # A data source is readable before anything is staged, so it wins over the manifest.
         if self.source_type == ProjectSourceTypeChoices.DATA_SOURCE and self.data_source_id:
-            # Only the paths, never the content: the Script Files tab calls this on every render.
+            # Only the paths, never the content: the selection form calls this on every render.
             return [
                 relative
                 for path in self.data_source.datafiles.values_list('path', flat=True)

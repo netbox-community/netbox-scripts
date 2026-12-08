@@ -132,6 +132,13 @@ A past time is rejected. Recurring runs cannot carry uploaded files. See
 [Variables](authoring.md#variables). A recurrence without a start time begins
 now. Notifications are available for both immediate and scheduled runs.
 
+If the requesting user is deleted before a queued run starts, the Job
+fails without executing the Script and records the reason in its log.
+Recurring schedules stop and must be recreated under an appropriate
+account. Ownerless schedules recreated during
+[migration](../administration/migration.md#schedule-timing-and-ownership)
+are unaffected.
+
 **Follow the Script** preserves inheritance, not just the policy shown in its
 label. Each new recurring Job uses the policy in effect when that occurrence
 is queued. Jobs already queued keep their policy. Selecting a specific policy

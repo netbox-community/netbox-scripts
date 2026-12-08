@@ -1547,7 +1547,7 @@ class ScheduledRunTestCase(RQQueueTestMixin, ScriptJobTestMixin, TestCase):
         self.assertEqual([change.user for change in changes], [self.user, self.user])
         self.assertEqual(len({change.request_id for change in changes}), 2)
 
-    def test_a_deleted_owner_is_neither_attributed_nor_carried_to_the_next_occurrence(self):
+    def test_a_schedule_queued_without_a_request_ends_when_its_owner_is_deleted(self):
         self.publish({'deploy.py': REPORTS_ITS_USER})
         owner = get_user_model().objects.create_user(username='departed')
         with self.captureOnCommitCallbacks(execute=True):
@@ -1556,11 +1556,104 @@ class ScheduledRunTestCase(RQQueueTestMixin, ScriptJobTestMixin, TestCase):
 
         job = self.run_queued(job)
 
-        self.assertEqual(job.data['output'], 'no request')
-        self.assertFalse(ObjectChange.objects.filter(changed_object_id=Tag.objects.get(slug='run-0').pk).exists())
+        self.assertEqual(job.status, JobStatusChoices.STATUS_FAILED)
         self.assertIsNone(job.user_id)
+        self.assertEqual(job.interval, 60)
+        self.assertFalse(Tag.objects.filter(slug='run-0').exists())
+        logged = '\n'.join(entry['message'] for entry in job.log_entries)
+        self.assertIn('The user who requested this run no longer exists', logged)
+        self.assertIn('The user who requested this schedule no longer exists', logged)
+        self.assertFalse(NetBoxScriptJob.get_jobs(self.script()).exclude(pk=job.pk).exists())
+
+    def test_a_disabled_schedule_whose_owner_is_deleted_queues_no_successor(self):
+        self.publish({'deploy.py': MAKES_A_TAG})
+        script = self.script()
+        owner = get_user_model().objects.create_user(username='departed')
+        with self.captureOnCommitCallbacks(execute=True):
+            job = NetBoxScriptJob.enqueue_run(script, data={}, commit=True, user=owner, interval=60)
+        NetBoxScript.objects.filter(pk=script.pk).update(enabled=False)
+        owner.delete()
+
+        job = self.run_queued(job)
+
+        self.assertEqual(job.status, JobStatusChoices.STATUS_FAILED)
+        self.assertIsNone(job.user_id)
+        logged = '\n'.join(entry['message'] for entry in job.log_entries)
+        self.assertIn('The user who requested this run no longer exists', logged)
+        self.assertNotIn('was disabled after this run was requested', logged)
+        self.assertIn('The user who requested this schedule no longer exists', logged)
+        self.assertFalse(NetBoxScriptJob.get_jobs(script).exclude(pk=job.pk).exists())
+
+    def test_a_deferred_run_whose_owner_is_deleted_fails_without_its_owner(self):
+        self.publish({'deploy.py': MAKES_A_TAG})
+        owner = get_user_model().objects.create_user(username='departed')
+        with self.captureOnCommitCallbacks(execute=True):
+            job = NetBoxScriptJob.enqueue_run(
+                self.script(), data={}, commit=True, user=owner, schedule_at=local_now() + timedelta(hours=1)
+            )
+        owner.delete()
+
+        job = self.run_queued(job)
+
+        self.assertEqual(job.status, JobStatusChoices.STATUS_FAILED)
+        self.assertIsNone(job.user_id)
+        self.assertFalse(Tag.objects.filter(slug='from-revision').exists())
+        logged = '\n'.join(entry['message'] for entry in job.log_entries)
+        self.assertIn('The user who requested this run no longer exists', logged)
+
+    def test_an_ownerless_schedule_still_runs_and_recurs(self):
+        self.publish({'deploy.py': REPORTS_ITS_USER})
+        with self.captureOnCommitCallbacks(execute=True):
+            job = NetBoxScriptJob.enqueue_run(self.script(), data={}, commit=True, interval=60)
+
+        job = self.run_queued(job)
+
+        self.assertEqual(job.status, JobStatusChoices.STATUS_COMPLETED)
+        self.assertEqual(job.data['output'], 'no request')
         successor = NetBoxScriptJob.get_jobs(self.script()).get(status=JobStatusChoices.STATUS_SCHEDULED)
         self.assertIsNone(successor.user_id)
+
+    def test_a_stale_task_for_a_deleted_job_is_skipped_when_its_owner_is_gone(self):
+        self.publish({'deploy.py': MAKES_A_TAG})
+        owner = get_user_model().objects.create_user(username='departed')
+        with self.captureOnCommitCallbacks(execute=True):
+            job = NetBoxScriptJob.enqueue_run(self.script(), data={}, commit=True, user=owner, interval=60)
+        task = django_rq.get_queue(job.queue_name).fetch_job(str(job.job_id))
+        # A queryset delete keeps the task, as a worker can still receive one after the Job is gone.
+        Job.objects.filter(pk=job.pk).delete()
+        owner.delete()
+
+        with self.assertLogs('netbox.jobs', level='WARNING'):
+            task.func(*task.args, **task.kwargs)
+
+        self.assertFalse(NetBoxScriptJob.get_jobs(self.script()).exists())
+        self.assertFalse(Tag.objects.filter(slug='from-revision').exists())
+
+
+class ScheduledRunCommitTestCase(RQQueueTestMixin, ScriptJobTestMixin, TransactionTestCase):
+    """Test queued execution with foreign-key checks enforced at commit time."""
+
+    def test_a_schedule_queued_with_a_request_ends_failed_when_its_owner_is_deleted(self):
+        self.publish({'deploy.py': MAKES_A_TAG})
+        owner = get_user_model().objects.create_user(username='departed')
+        job = NetBoxScriptJob.enqueue_run(
+            self.script(), data={}, commit=True, user=owner, request=fake_request(owner), interval=60
+        )
+        owner.delete()
+
+        self.run_rq_jobs(job.queue_name)
+
+        job = Job.objects.get(pk=job.pk)
+        self.assertEqual(job.status, JobStatusChoices.STATUS_FAILED)
+        self.assertIsNotNone(job.completed)
+        self.assertIsNone(job.user_id)
+        self.assertEqual(job.interval, 60)
+        self.assertFalse(Tag.objects.filter(slug='from-revision').exists())
+        self.assertNotIn('output', job.data)
+        logged = '\n'.join(entry['message'] for entry in job.log_entries)
+        self.assertIn('The user who requested this run no longer exists', logged)
+        self.assertIn('The user who requested this schedule no longer exists', logged)
+        self.assertFalse(NetBoxScriptJob.get_jobs(self.script()).exclude(pk=job.pk).exists())
 
 
 class RunJobTestCase(ScriptJobTestMixin, TestCase):

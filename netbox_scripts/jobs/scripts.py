@@ -138,12 +138,19 @@ class NetBoxScriptJob(JobRunner):
         """
         Initialize both first occurrences and core-generated recurring successors.
 
-        Raises ValidationError when the Script has gone, when its execution settings cannot be
-        queued with, when a disk-backed upload came with it, or when a recurrence carries any
-        upload, which core records on the finished Job instead of rescheduling.
+        Raise ValidationError if the Script or its owner no longer exists, its execution settings are
+        invalid, or its uploads are unsupported. NetBox records rescheduling failures on the preceding Job.
         """
         if kwargs.get('immediate'):
             raise ValueError('Use enqueue_run(immediate=True) for synchronous Script execution.')
+        # Stop the recurrence if its original owner was deleted.
+        if kwargs.pop('owner_deleted', False):
+            raise ValidationError(
+                _(
+                    'The user who requested this schedule no longer exists. Recreate the schedule under an '
+                    'appropriate account.'
+                )
+            )
         instance = kwargs.get('instance')
         script = NetBoxScript.objects.filter(pk=getattr(instance, 'pk', None)).select_related('project').first()
         if script is None:
@@ -203,6 +210,16 @@ class NetBoxScriptJob(JobRunner):
             job.data = cls._row_data(payload)
             job.save(update_fields=('data',))
         return job
+
+    @classmethod
+    def handle(cls, job, *args, **kwargs):
+        """Refresh the queued Job's owner before delegating execution to NetBox."""
+        if job.user_id is not None:
+            # Refresh the queued owner before NetBox starts, reschedules or saves the Job.
+            job.user = get_user_model().objects.filter(pk=job.user_id).first()
+            if job.user is None:
+                kwargs['owner_deleted'] = True
+        super().handle(job, *args, **kwargs)
 
     @classmethod
     def _run_now(cls, script, payload, *, data, request, user, **kwargs):
@@ -267,12 +284,16 @@ class NetBoxScriptJob(JobRunner):
         commit,
         request=None,
         event=None,
+        owner_deleted=False,
         **kwargs,
     ):
         """Resolve the class out of its revision and run it, recording the result."""
         # Enqueue-time safety does not carry, the job may run much later on another pod.
         if reason := branching.unsafe_routing_reason():
             self.logger.error(_('Refusing to run a Script, because {reason}').format(reason=reason))
+            raise JobFailed()
+        if owner_deleted:
+            self.logger.error(_('The user who requested this run no longer exists, so it was not run.'))
             raise JobFailed()
         # Enabled is the administrator's field, so turning it off has to stop a run that was
         # already queued. A pinned revision is deliberately not rechecked: the point of
@@ -387,12 +408,8 @@ class NetBoxScriptJob(JobRunner):
         """Run one resolved class, recording its log and output on the Job either way."""
         # Migrated schedules retain their owner but not the original request.
         # Leave the request context of Event Rule runs unchanged, as in NetBox.
-        if request is None and event is None and self.job.user_id is not None:
-            # Reload the owner to discard cached permissions and detect deleted accounts.
-            # NetBox also uses the Job's owner for rescheduling, notifications and saves.
-            self.job.user = get_user_model().objects.filter(pk=self.job.user_id).first()
-            if self.job.user is not None:
-                request = build_attribution_request(self.job.user)
+        if request is None and event is None and self.job.user is not None:
+            request = build_attribution_request(self.job.user)
         instance = script_class()
         instance.request = request  # cloud-compat: ok, the run's copy of the request, and a Script is never queued
         instance.event = event

@@ -10,7 +10,7 @@ from django.core.exceptions import ImproperlyConfigured
 from django.test import TestCase, override_settings
 
 from netbox_scripts import branching
-from netbox_scripts.execution import CHANGELOGGED_PROBE_MODEL
+from netbox_scripts.execution.context import CHANGELOGGED_PROBE_MODEL
 from netbox_scripts.models import (
     MigrationRun,
     NetBoxScript,

@@ -8,9 +8,9 @@ from django.urls import reverse
 
 from core.models import ObjectType
 from netbox_scripts.choices import ActivationPolicyChoices, ProjectSourceTypeChoices, RevisionStatusChoices
-from netbox_scripts.ingestion import ingest_upload
 from netbox_scripts.jobs import RevisionValidationJob
 from netbox_scripts.models import ScriptFile, ScriptProject, ScriptProjectRevision
+from netbox_scripts.projects.ingestion import ingest_upload
 from netbox_scripts.storage import config
 from netbox_scripts.storage.exceptions import StorageError
 from netbox_scripts.storage.paths import STORAGE_PREFIX

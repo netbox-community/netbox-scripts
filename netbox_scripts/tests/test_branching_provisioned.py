@@ -26,7 +26,7 @@ from extras.models import JournalEntry, Tag
 from netbox.context_managers import event_tracking
 from netbox_scripts import signals
 from netbox_scripts.choices import RevisionStatusChoices
-from netbox_scripts.execution import run_script
+from netbox_scripts.execution.context import run_script
 from netbox_scripts.models import ScriptProject, ScriptProjectRevision
 from netbox_scripts.scripts import Script
 from netbox_scripts.storage import config, store

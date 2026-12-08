@@ -12,7 +12,6 @@ from django.utils import timezone
 from core.choices import JobStatusChoices, ManagedFileRootPathChoices
 from core.models import DataFile, DataSource
 from extras.models import Script, ScriptModule
-from netbox_scripts import jobs as staging_module
 from netbox_scripts.choices import (
     ActivationPolicyChoices,
     MigrationStateChoices,
@@ -21,6 +20,7 @@ from netbox_scripts.choices import (
 )
 from netbox_scripts.constants import VALIDATION_LEASE_SECONDS
 from netbox_scripts.jobs import MigrationStagingJob, RevisionValidationJob
+from netbox_scripts.jobs import migration as staging_module
 from netbox_scripts.migration import plan, source, staging
 from netbox_scripts.models import (
     MigrationRun,

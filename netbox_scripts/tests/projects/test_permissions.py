@@ -8,7 +8,7 @@ from netbox.registry import registry
 from netbox_scripts.choices import ActivationPolicyChoices, ProjectSourceTypeChoices, RevisionStatusChoices
 from netbox_scripts.jobs import ProjectReconciliationJob
 from netbox_scripts.models import NetBoxScript, ScriptProject, ScriptProjectRevision
-from netbox_scripts.permissions import AUTHORIZED_SOURCE_MOVES, moved_source_fields, unpermitted_source_moves
+from netbox_scripts.projects.permissions import AUTHORIZED_SOURCE_MOVES, moved_source_fields, unpermitted_source_moves
 from netbox_scripts.storage import service
 from netbox_scripts.tests.plugin_testing import ObjectPermissionTestMixin
 from utilities.permissions import get_permission_for_model

@@ -5,8 +5,8 @@ from netbox.forms import PrimaryModelForm
 from utilities.forms.fields import DynamicModelChoiceField
 from utilities.forms.rendering import FieldSet
 
-from ...ingestion import script_file_edit
 from ...models import NetBoxScript, ScriptFile, ScriptProject
+from ...projects.ingestion import script_file_edit
 
 __all__ = (
     'NetBoxScriptEditForm',

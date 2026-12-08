@@ -14,10 +14,10 @@ from core.choices import JobStatusChoices
 from core.models import Job
 from utilities.forms import restrict_form_fields
 
-from ..execution import LOAD_FAILURES, ScriptNotExecutableError, script_class_context
-from ..inputs import summarize_inputs
+from ..execution.context import LOAD_FAILURES, ScriptNotExecutableError, script_class_context
+from ..execution.inputs import summarize_inputs
+from ..projects.validation import storage_failure_reason
 from ..runtime.exceptions import ScriptResolutionError
-from ..validation import storage_failure_reason
 from . import cutover, mapping
 from .locking import serialized_migration_step
 
@@ -516,7 +516,7 @@ def _recreate(run, entry, script, schedule_at, user, recreated):
     Raises ValidationError for rejected input or _RunFormError for unexpected form errors. The original unexpected
     exception is recorded in the server log.
     """
-    # Locally, because jobs.py imports this tier.
+    # Locally, because jobs/migration.py imports this tier.
     from ..jobs import NetBoxScriptJob
 
     form_data = {**entry['data'], '_commit': entry['commit']}

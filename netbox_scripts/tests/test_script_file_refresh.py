@@ -11,11 +11,9 @@ from rq.timeouts import JobTimeoutException
 
 from core.choices import JobStatusChoices
 from netbox_scripts import branching, jobs
-from netbox_scripts.activation import activate_revision
 from netbox_scripts.choices import ActivationPolicyChoices, RevisionStatusChoices
 from netbox_scripts.constants import VALIDATION_LEASE_SECONDS
 from netbox_scripts.forms import ScriptProjectScriptFilesForm
-from netbox_scripts.ingestion import ingest_upload
 from netbox_scripts.jobs import ProjectScriptFileRefreshJob, RevisionValidationJob
 from netbox_scripts.models import (
     NetBoxScript,
@@ -23,10 +21,12 @@ from netbox_scripts.models import (
     ScriptProject,
     ScriptProjectRevision,
 )
+from netbox_scripts.projects.activation import activate_revision
+from netbox_scripts.projects.ingestion import ingest_upload
 from netbox_scripts.storage import config, service, store
 from netbox_scripts.storage.exceptions import StorageError
 from netbox_scripts.tests.plugin_testing import IN_MEMORY_STORAGES
-from netbox_scripts.tests.test_validation import STORAGE_REASON
+from netbox_scripts.tests.projects.test_validation import STORAGE_REASON
 
 ALPHA = b"""from netbox_scripts.scripts import Script
 
@@ -220,14 +220,14 @@ class ProjectScriptFileRefreshJobTestCase(TestCase):
 
     def test_a_project_deleted_before_the_job_takes_its_lock_completes_with_nothing_to_do(self):
         pk = self.project.pk
-        original = jobs.project_lock
+        original = jobs.projects.project_lock
 
         def delete_then_lock(*args, **kwargs):
             self.project.delete()
             return original(*args, **kwargs)
 
         with (
-            mock.patch.object(jobs, 'project_lock', delete_then_lock),
+            mock.patch.object(jobs.projects, 'project_lock', delete_then_lock),
             self.assertNoLogs('netbox.plugins.netbox_scripts.jobs', 'ERROR'),
         ):
             job = ProjectScriptFileRefreshJob.enqueue(immediate=True, project_id=pk)

@@ -25,17 +25,20 @@ from utilities.permissions import get_permission_for_model
 from utilities.request import copy_safe_request
 from utilities.rqworker import any_workers_for_queue, get_queue_for_model
 
-from ..activation import activate_revision
 from ..choices import ProjectSourceTypeChoices, RevisionStatusChoices
 from ..constants import PENDING_VERDICT_REVISION_STATUSES
-from ..execution import LOAD_FAILURES, script_class_context
+from ..execution.context import LOAD_FAILURES, script_class_context
+from ..execution.inputs import summarize_inputs
 from ..filtersets import (
     NetBoxScriptFilterSet,
     ScriptFileFilterSet,
     ScriptProjectFilterSet,
     ScriptProjectRevisionFilterSet,
 )
-from ..ingestion import (
+from ..jobs import NetBoxScriptJob, ProjectReconciliationJob, ProjectScriptFileRefreshJob
+from ..models import NetBoxScript, ScriptFile, ScriptProject, ScriptProjectRevision
+from ..projects.activation import activate_revision
+from ..projects.ingestion import (
     check_upload_preconditions,
     ingest_upload,
     prepare_upload,
@@ -43,9 +46,6 @@ from ..ingestion import (
     script_file_edit,
     uploaded_source_path,
 )
-from ..inputs import summarize_inputs
-from ..jobs import NetBoxScriptJob, ProjectReconciliationJob, ProjectScriptFileRefreshJob
-from ..models import NetBoxScript, ScriptFile, ScriptProject, ScriptProjectRevision
 from ..storage import config
 from ..storage.exceptions import ActivationError, RevisionCorruptError, StorageError
 from ..storage.locks import project_lock

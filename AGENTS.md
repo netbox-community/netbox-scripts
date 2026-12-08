@@ -82,14 +82,16 @@ netbox_scripts/
   compat/                 Legacy authoring imports and Report detection
   migration/              Inventory, staging, cutover, references and cleanup
     source.py             Built-in feature reads
+  projects/               Project lifecycle operations
+    activation.py         Activation, deactivation and Script synchronization
+    ingestion.py          Source acceptance and processing handoff
+    permissions.py        Object-scoped declaration and source-field checks
+    validation.py         Validation lease, verdicts and error classification
+  execution/              Script run context
+    context.py            Per-run transaction, request and event context
+    inputs.py             Run input summaries recorded on the Job
+  jobs/                   NetBox JobRunner entry points, exported from __init__.py
   branching.py            Global-model routing and safety checks
-  execution.py            Per-run transaction, request and event context
-  inputs.py               Run input summaries recorded on the Job
-  permissions.py          Object-scoped declaration and source-field checks
-  validation.py           Validation lease, verdicts and error classification
-  activation.py           Activation, deactivation and Script synchronization
-  ingestion.py            Source acceptance and processing handoff
-  jobs.py                 NetBox JobRunner entry points
   signals.py              Cross-model synchronization and cleanup handoffs
   event_rules.py          Script action registration and dispatch
   choices.py              Choice sets
@@ -167,11 +169,11 @@ The five models are installation-global:
 
 Preserve these four contracts:
 
-1. **Source enters through `ingestion.py`.** Declaration changes commit before
+1. **Source enters through `projects/ingestion.py`.** Declaration changes commit before
    staging freezes the enabled selection. Preserve the preconditions and
    permission checks that precede those writes. See [Uploading](./docs/administration/uploading.md)
    and [Data Sources](./docs/administration/data-sources.md).
-2. **Activation and promotion remain separate.** `activation.py` owns the domain
+2. **Activation and promotion remain separate.** `projects/activation.py` owns the domain
    operation. `storage/service.py` owns the promotion primitive, whose required
    `on_promote` callback synchronizes Script rows inside the promotion transaction.
    Do not make it optional or merge the layers as a wording or cleanup change.

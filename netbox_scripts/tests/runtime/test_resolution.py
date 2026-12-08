@@ -8,6 +8,7 @@ from django.test import TestCase, override_settings
 from core.models import Job
 from netbox_scripts.choices import RevisionStatusChoices
 from netbox_scripts.models import ScriptFile, ScriptProject
+from netbox_scripts.projects.validation import validate_revision
 from netbox_scripts.runtime.exceptions import ScriptMetadataError, ScriptResolutionError
 from netbox_scripts.runtime.loader import revision_import_session, unload_revision
 from netbox_scripts.runtime.naming import revision_module_name
@@ -15,7 +16,6 @@ from netbox_scripts.runtime.resolution import resolve_script_class
 from netbox_scripts.scripts import Script
 from netbox_scripts.storage import config, service
 from netbox_scripts.tests.plugin_testing import IN_MEMORY_STORAGES, discard_tree, purge_namespace
-from netbox_scripts.validation import validate_revision
 
 
 def script_source(class_name):

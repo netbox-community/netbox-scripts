@@ -32,22 +32,22 @@ from django.db.models import Q
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
-from .branching import require_safe_routing
-from .choices import FileDiscoveryStatusChoices, RevisionStatusChoices
-from .constants import MAX_VALIDATION_FAILURE_LENGTH, VALIDATION_LEASE_SECONDS
-from .models import ScriptFile, ScriptProjectRevision
-from .runtime.cache import local_revision_dir
-from .runtime.discovery import discover_scripts, zero_publication_reason
-from .runtime.exceptions import DiscoveryError, InvalidModulePathError, ScriptFileImportError, ScriptMetadataError
-from .runtime.introspection import describe_script
-from .runtime.loader import import_script_file, revision_import_session, unload_revision
-from .runtime.naming import PRIVATE_ROOT, project_module_name, revision_module_name
-from .storage import config
-from .storage.exceptions import ActivationError, RevisionCorruptError, SourcePolicyError, StorageError, UnsafePathError
-from .storage.manifest import validate_manifest
-from .storage.script_files import validate_script_file_snapshot
-from .storage.service import require_default_database
-from .utils import source_path_to_dotted_name
+from ..branching import require_safe_routing
+from ..choices import FileDiscoveryStatusChoices, RevisionStatusChoices
+from ..constants import MAX_VALIDATION_FAILURE_LENGTH, VALIDATION_LEASE_SECONDS
+from ..models import ScriptFile, ScriptProjectRevision
+from ..runtime.cache import local_revision_dir
+from ..runtime.discovery import discover_scripts, zero_publication_reason
+from ..runtime.exceptions import DiscoveryError, InvalidModulePathError, ScriptFileImportError, ScriptMetadataError
+from ..runtime.introspection import describe_script
+from ..runtime.loader import import_script_file, revision_import_session, unload_revision
+from ..runtime.naming import PRIVATE_ROOT, project_module_name, revision_module_name
+from ..storage import config
+from ..storage.exceptions import ActivationError, RevisionCorruptError, SourcePolicyError, StorageError, UnsafePathError
+from ..storage.manifest import validate_manifest
+from ..storage.script_files import validate_script_file_snapshot
+from ..storage.service import require_default_database
+from ..utils import source_path_to_dotted_name
 
 __all__ = (
     'ValidationStateError',

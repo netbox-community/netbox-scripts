@@ -15,7 +15,6 @@ from extras.choices import CustomFieldTypeChoices
 from extras.models import CustomField
 from netbox.choices import CSVDelimiterChoices, ImportFormatChoices
 from netbox.context_managers import event_tracking
-from netbox_scripts import activation
 from netbox_scripts.choices import ActivationPolicyChoices, ProjectSourceTypeChoices, RevisionStatusChoices
 from netbox_scripts.models import (
     NetBoxScript,
@@ -23,6 +22,7 @@ from netbox_scripts.models import (
     ScriptProject,
     ScriptProjectRevision,
 )
+from netbox_scripts.projects import activation
 from netbox_scripts.storage import config, service
 from netbox_scripts.storage.locks import advisory_key, project_lock, project_write_lock
 from netbox_scripts.tests.plugin_testing import DisabledButtonTestMixin, ObjectPermissionTestMixin, PluginTestCases
@@ -1208,7 +1208,7 @@ class ScriptProjectActivateViewTestCase(ObjectPermissionTestMixin, TestCase):
         ScriptProjectRevision.objects.filter(pk=self.revision.pk).update(status=RevisionStatusChoices.INVALID)
         other = service.stage_revision(self.project, {'deploy.py': b'VALUE = 2\n'}).revision
         ScriptProjectRevision.objects.filter(pk=other.pk).update(status=RevisionStatusChoices.VALID)
-        with mock.patch('netbox_scripts.activation.activate_revision') as activate:
+        with mock.patch('netbox_scripts.projects.activation.activate_revision') as activate:
             response = self.client.post(self.url(), {'revision_id': self.revision.pk}, follow=True)
         activate.assert_not_called()
         self.assertContains(response, 'The confirmed revision can no longer be activated.')

@@ -1,7 +1,7 @@
 from core.models import ObjectType
 from netbox.plugins import PluginTemplateExtension
 
-from .inputs import format_input_summary
+from .execution.inputs import format_input_summary
 from .models import NetBoxScript
 
 

@@ -15,10 +15,10 @@ from utilities.forms.rendering import FieldSet
 from utilities.forms.widgets import HTMXSelect, SplitMultiSelectWidget
 
 from ...choices import ProjectSourceTypeChoices
-from ...ingestion import check_upload_conflicts, ingest_upload, prepare_upload, uploaded_source_path
 from ...jobs import ProjectScriptFileRefreshJob
 from ...models import ScriptFile, ScriptProject
-from ...permissions import SOURCE_REFUSAL, unpermitted_source_moves
+from ...projects.ingestion import check_upload_conflicts, ingest_upload, prepare_upload, uploaded_source_path
+from ...projects.permissions import SOURCE_REFUSAL, unpermitted_source_moves
 from ...storage import config
 from ...storage.exceptions import StorageError, UnsafePathError
 from ...storage.paths import normalize_source_path

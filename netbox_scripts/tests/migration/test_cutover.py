@@ -19,12 +19,12 @@ from core.models import AutoSyncRecord, DataFile, DataSource, Job, ObjectType
 from dcim.models import Site
 from extras.jobs import ScriptJob
 from extras.models import EventRule, Notification, Script, ScriptModule, Webhook
-from netbox_scripts import activation
 from netbox_scripts.choices import MigrationStateChoices, ProjectSourceTypeChoices, RevisionStatusChoices
 from netbox_scripts.jobs import MigrationCutoverJob
 from netbox_scripts.migration import cutover, mapping, plan, staging
 from netbox_scripts.migration import source as legacy_source
 from netbox_scripts.models import MigrationRun, ScriptProjectRevision
+from netbox_scripts.projects import activation
 from netbox_scripts.tests.migration.test_staging import LEGACY_SCRIPT as SYNCED_SCRIPT
 from netbox_scripts.tests.migration.test_staging import LegacySourceMixin
 from users.models import ObjectPermission

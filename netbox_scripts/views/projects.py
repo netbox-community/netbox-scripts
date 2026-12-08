@@ -23,7 +23,6 @@ from netbox.views import generic
 from utilities.permissions import get_permission_for_model
 from utilities.views import ViewTab, register_model_view
 
-from .. import activation
 from ..choices import ProjectSourceTypeChoices
 from ..filtersets import ScriptProjectFilterSet
 from ..forms import (
@@ -39,7 +38,8 @@ from ..forms import (
 from ..jobs import ProjectReconciliationJob
 from ..models import ScriptProject, ScriptProjectRevision
 from ..object_actions import ActivateRevision, AddScript, ReconcileSource, RepairScripts, SelectScriptFiles
-from ..permissions import GATED_SOURCE_FIELDS, refuse_unpermitted_source_change
+from ..projects import activation
+from ..projects.permissions import GATED_SOURCE_FIELDS, refuse_unpermitted_source_change
 from ..storage.exceptions import ActivationError, RevisionCorruptError, StorageError
 from ..storage.locks import project_lock, project_write_lock
 from ..storage.service import require_default_database

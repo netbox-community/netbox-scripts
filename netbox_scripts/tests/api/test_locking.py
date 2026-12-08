@@ -23,14 +23,14 @@ from django.urls import reverse
 from rest_framework.test import APIClient
 
 from netbox.choices import CSVDelimiterChoices, ImportFormatChoices
-from netbox_scripts.activation import activate_revision
 from netbox_scripts.choices import RevisionStatusChoices
 from netbox_scripts.jobs import ProjectStorageCleanupJob
 from netbox_scripts.models import ScriptFile, ScriptProject, ScriptProjectRevision
+from netbox_scripts.projects.activation import activate_revision
 from netbox_scripts.storage import service
 from netbox_scripts.storage.locks import advisory_key, project_lock
 from netbox_scripts.tests.plugin_testing import IN_MEMORY_STORAGES, ObjectPermissionTestMixin, SecondSession
-from netbox_scripts.tests.test_activation import record
+from netbox_scripts.tests.projects.test_activation import record
 from users.constants import TOKEN_PREFIX
 from users.models import Token, User
 from utilities.testing import post_data
@@ -382,7 +382,7 @@ class WriteLockOrderTestCase(ObjectPermissionTestMixin, TransactionTestCase):
             return activate_revision(candidate)
 
         self.assert_locks_released((self.project,))
-        with mock.patch('netbox_scripts.activation.activate_revision', handoff):
+        with mock.patch('netbox_scripts.projects.activation.activate_revision', handoff):
             response = client.post(
                 reverse('plugins:netbox_scripts:scriptproject_activate', args=[self.project.pk]),
                 {'revision_id': revision.pk},
@@ -409,7 +409,7 @@ class WriteLockOrderTestCase(ObjectPermissionTestMixin, TransactionTestCase):
             return activate_revision(candidate)
 
         self.assert_locks_released((self.project,))
-        with mock.patch('netbox_scripts.activation.activate_revision', handoff):
+        with mock.patch('netbox_scripts.projects.activation.activate_revision', handoff):
             response = client.post(reverse('plugins:netbox_scripts:scriptprojectrevision_activate', args=[revision.pk]))
 
         self.assertEqual(response.status_code, 302)

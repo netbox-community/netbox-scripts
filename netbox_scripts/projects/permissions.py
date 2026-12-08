@@ -5,9 +5,9 @@ from django.utils.translation import gettext_lazy as _
 
 from utilities.exceptions import PermissionsViolation
 
-from .constants import AUTHORIZED_SOURCE_MOVES, GATED_SOURCE_FIELDS
-from .models import ScriptFile, ScriptProject
-from .validators import normalize_data_path
+from ..constants import AUTHORIZED_SOURCE_MOVES, GATED_SOURCE_FIELDS
+from ..models import ScriptFile, ScriptProject
+from ..validators import normalize_data_path
 
 ACTIVATE_PERMISSION = 'netbox_scripts.activate_scriptproject'
 

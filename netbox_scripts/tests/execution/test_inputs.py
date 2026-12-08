@@ -13,7 +13,7 @@ from django.utils.translation import gettext_lazy
 from core.models import Job
 from extras.models import Tag
 from netbox_scripts.constants import MAX_INPUT_SUMMARY_ITEMS, MAX_INPUT_SUMMARY_LENGTH
-from netbox_scripts.inputs import format_input_summary, summarize_inputs
+from netbox_scripts.execution.inputs import format_input_summary, summarize_inputs
 from netbox_scripts.scripts import (
     BooleanVar,
     ChoiceVar,
@@ -464,7 +464,7 @@ class InputSummaryTestCase(TestCase):
 
         instance, form = self.validated(Access, {'allowed': ['ssh', 'telnet']})
 
-        with patch('netbox_scripts.inputs.flatten_choices', wraps=flatten_choices) as flattened:
+        with patch('netbox_scripts.execution.inputs.flatten_choices', wraps=flatten_choices) as flattened:
             summarize_inputs(instance, form)
 
         self.assertEqual(flattened.call_count, 1)

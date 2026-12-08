@@ -15,6 +15,7 @@ in the issue before starting.
 | Area | Location |
 |---|---|
 | Models and their exports | `models/<topic>.py` and `models/__init__.py` |
+| Background jobs and their exports | `jobs/<topic>.py` and `jobs/__init__.py` |
 | Serializers | `api/serializers/<topic>.py` |
 | UI views and templates | `views/<topic>.py` and `templates/netbox_scripts/` |
 | Detail panels | `ui/panels.py` |

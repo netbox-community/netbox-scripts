@@ -10,7 +10,7 @@ from core.models import Job
 from netbox.tables import BaseTable, PrimaryModelTable, columns
 from utilities.validators import url_scheme_is_allowed
 
-from ..inputs import format_input_summary
+from ..execution.inputs import format_input_summary
 from ..models import NetBoxScript, ScriptFile, ScriptProject
 from ..scripts.logging import LogLevelChoices
 

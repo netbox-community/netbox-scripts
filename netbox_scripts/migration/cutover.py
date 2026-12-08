@@ -20,10 +20,10 @@ from extras.models import EventRule, Notification
 from users.models import ObjectPermission
 from utilities.rqworker import get_all_workers, get_queue_for_model
 
-from .. import activation
 from ..choices import MigrationStateChoices, RevisionStatusChoices
 from ..constants import PENDING_VERDICT_REVISION_STATUSES
 from ..models import ScriptProject, ScriptProjectRevision
+from ..projects import activation
 from ..storage.exceptions import ActivationError, RevisionCorruptError, StorageError
 from . import mapping
 from . import source as legacy_source
@@ -236,7 +236,7 @@ def _merged_outcomes(run, results):
 def _activate_project(project):
     """Activate the revision a project should serve, reporting a refusal, storage failure or deletion as its outcome."""
     # The outcomes below are journal identifiers, not prose: they are persisted, the tests match
-    # them literally, and jobs.py substitutes one into a translated sentence. Translating them
+    # them literally, and jobs/migration.py substitutes one into a translated sentence. Translating them
     # would both freeze a stored value's language and compose two translated strings.
     newest = project.revisions.order_by('-created').first()
     if newest is None:

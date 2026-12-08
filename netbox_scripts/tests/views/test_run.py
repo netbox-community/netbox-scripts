@@ -13,9 +13,10 @@ from core.choices import JobStatusChoices
 from core.models import Job, ObjectType
 from extras.models import Tag
 from ipam.models import Prefix
-from netbox_scripts.activation import activate_revision, deactivate_revision
 from netbox_scripts.jobs import NetBoxScriptJob
 from netbox_scripts.models import NetBoxScript, ScriptFile, ScriptProject, ScriptProjectRevision
+from netbox_scripts.projects.activation import activate_revision, deactivate_revision
+from netbox_scripts.projects.validation import validate_revision
 from netbox_scripts.runtime.exceptions import LocalCacheError, ScriptFileImportError
 from netbox_scripts.scripts import BaseScript
 from netbox_scripts.scripts.logging import LogLevelChoices
@@ -28,8 +29,7 @@ from netbox_scripts.tests.plugin_testing import (
     purge_namespace,
     recorded_inputs,
 )
-from netbox_scripts.tests.test_validation import IO_REASON, STORAGE_REASON
-from netbox_scripts.validation import validate_revision
+from netbox_scripts.tests.projects.test_validation import IO_REASON, STORAGE_REASON
 from utilities.datetime import local_now
 from utilities.testing import TestCase
 
@@ -370,7 +370,7 @@ class RunViewTestCase(RunViewTestMixin, TestCase):
         for error, reason in cases:
             with self.subTest(error=type(error).__name__):
                 with (
-                    patch('netbox_scripts.execution.resolve_script_class', side_effect=error),
+                    patch('netbox_scripts.execution.context.resolve_script_class', side_effect=error),
                     self.assertLogs('netbox.plugins.netbox_scripts.views', 'ERROR') as logged,
                 ):
                     response = self.client.get(self.url())

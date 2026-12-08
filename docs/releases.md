@@ -1,5 +1,83 @@
 # Change Log
 
+## v0.3.0 (2026-12-08)
+
+!!! warning "Beta release"
+
+    NetBox Scripts v0.3.0 is a beta for testing and is not recommended for
+    production use. Behavior, defaults and APIs can change before a stable
+    release.
+
+### Breaking Changes
+
+* Revision and Script File pages moved beneath `projects/`, for example `/plugins/netbox-scripts/projects/revisions/<id>/`. The old addresses return 404, and the REST `display_url` changes to match. ([#225](https://github.com/netbox-community/netbox-scripts/issues/225))
+* Project source can no longer hold native extension modules (`.so` and `.pyd`). Data Source staging skips them, and a stored revision holding one can no longer be validated, activated or run. ([#146](https://github.com/netbox-community/netbox-scripts/issues/146))
+* A migration run's recorded warnings and queueing a migration verification now require the Script Project `migrate` permission. Users with `add` still see a run's state, versions and completed steps. ([#223](https://github.com/netbox-community/netbox-scripts/issues/223), [#287](https://github.com/netbox-community/netbox-scripts/issues/287))
+
+### Enhancements
+
+* [#26](https://github.com/netbox-community/netbox-scripts/issues/26) - Record Script run inputs on Jobs, with text and password inputs redacted by default
+* [#91](https://github.com/netbox-community/netbox-scripts/issues/91) - Display recorded Script inputs on result and Job pages and add an optional Script Inputs column to Jobs tables
+* [#200](https://github.com/netbox-community/netbox-scripts/issues/200) - Update snapshot guidance for Event Rules on NetBox v4.7.6
+* [#230](https://github.com/netbox-community/netbox-scripts/issues/230) - Move Script File selection from a dedicated tab to a Project action
+* [#233](https://github.com/netbox-community/netbox-scripts/issues/233) - Clarify how a Project's current revision is determined
+* [#235](https://github.com/netbox-community/netbox-scripts/issues/235) - Document the permissions required to poll reconciliation and validation Jobs via REST
+* [#236](https://github.com/netbox-community/netbox-scripts/issues/236) - Add validation polling timeouts to the REST pipeline examples
+* [#238](https://github.com/netbox-community/netbox-scripts/issues/238) - Handle failed reconciliation Jobs in the Data Source pipeline example
+* [#256](https://github.com/netbox-community/netbox-scripts/issues/256) - Document REST upload storage failures and recovery steps
+* [#257](https://github.com/netbox-community/netbox-scripts/issues/257) - Clarify the conditions under which revision validation can time out
+* [#280](https://github.com/netbox-community/netbox-scripts/issues/280) - Document revision validation retry behavior when an import raises an `OSError`
+
+### Bug Fixes
+
+* [#139](https://github.com/netbox-community/netbox-scripts/issues/139) - Keep server installation paths out of revision import errors and their tracebacks
+* [#146](https://github.com/netbox-community/netbox-scripts/issues/146) - Exclude native extension modules from Data Source staging and reject revisions containing them
+* [#153](https://github.com/netbox-community/netbox-scripts/issues/153) - Display Job logs alongside Script logs on the result page
+* [#203](https://github.com/netbox-community/netbox-scripts/issues/203) - Correct the staging status of reused Projects on the Migration page
+* [#204](https://github.com/netbox-community/netbox-scripts/issues/204) - Display the reason for disabled Run buttons in the Scripts list
+* [#210](https://github.com/netbox-community/netbox-scripts/issues/210) - Keep runtime cache paths out of the Job log when revision validation times out
+* [#211](https://github.com/netbox-community/netbox-scripts/issues/211) - Prevent unexpected Script form errors from exposing runtime cache paths and interrupting schedule replay during migration
+* [#216](https://github.com/netbox-community/netbox-scripts/issues/216) - Prevent concurrent activation requests from succeeding for an already active revision
+* [#223](https://github.com/netbox-community/netbox-scripts/issues/223) - Show a migration run's recorded warnings only to users with the Script Project migrate permission
+* [#225](https://github.com/netbox-community/netbox-scripts/issues/225) - Correct navigation menu highlighting on revision and Script File pages
+* [#227](https://github.com/netbox-community/netbox-scripts/issues/227) - Add missing links to related objects on detail pages
+* [#237](https://github.com/netbox-community/netbox-scripts/issues/237) - Record a failure reason for a revision whose stored Script File snapshot or manifest fails verification
+* [#241](https://github.com/netbox-community/netbox-scripts/issues/241) - Preserve pre-change data in change log entries for activation, deactivation, Script File selection and uploads that re-enable Script Files
+* [#243](https://github.com/netbox-community/netbox-scripts/issues/243) - Run the inventory's existing-Project checks before migration staging, so an overlapping Project, or a reused one on an automatic activation policy, fails the pass before anything is created or staged
+* [#248](https://github.com/netbox-community/netbox-scripts/issues/248) - Show a run's revision on its result page only when its Job records one
+* [#259](https://github.com/netbox-community/netbox-scripts/issues/259) - Report malformed revision digests as validation failures rather than Job errors
+* [#262](https://github.com/netbox-community/netbox-scripts/issues/262) - Exclude Info log entries when using the Success log threshold
+* [#276](https://github.com/netbox-community/netbox-scripts/issues/276) - Show the refusal reasons of the disabled Repair Scripts and Add Script buttons on hover and keyboard focus
+* [#278](https://github.com/netbox-community/netbox-scripts/issues/278) - Mark revisions invalid on unexpected Script discovery or inspection errors without exposing runtime cache paths
+* [#282](https://github.com/netbox-community/netbox-scripts/issues/282) - Treat unrecognized log statuses as Info when filtering log entries
+* [#286](https://github.com/netbox-community/netbox-scripts/issues/286) - Show only stored revisions on the Migration page for a Project that serves no revision
+* [#287](https://github.com/netbox-community/netbox-scripts/issues/287) - Require the Script Project migrate permission to queue a migration verification
+* [#292](https://github.com/netbox-community/netbox-scripts/issues/292) - Prevent migration from recreating captured runs whose Jobs were deleted before cancellation was confirmed
+
+### Other Changes
+
+* [#231](https://github.com/netbox-community/netbox-scripts/issues/231) - Render the Script Project and Script File detail views with NetBox's generic object template
+* [#239](https://github.com/netbox-community/netbox-scripts/issues/239) - Test the log level of refused REST activations
+* [#245](https://github.com/netbox-community/netbox-scripts/issues/245) - Organize Project lifecycle, Script execution and Job modules into dedicated packages
+* [#263](https://github.com/netbox-community/netbox-scripts/issues/263) - Test that REST activation storage failures log their exception
+* [#281](https://github.com/netbox-community/netbox-scripts/issues/281) - Check unstored revision statuses in the revision status grouping test
+* [#300](https://github.com/netbox-community/netbox-scripts/issues/300) - Snapshot the stale Script File in the discovery-result PATCH test
+
+### Upgrading from v0.2.0
+
+Upgrading from v0.2.0 is supported. Follow the normal
+[upgrade procedure](https://github.com/netbox-community/netbox-scripts/blob/main/COMPATIBILITY.md#upgrading).
+
+### Known Issues
+
+* Known bugs are listed as [open bug reports](https://github.com/netbox-community/netbox-scripts/issues?q=is%3Aissue+is%3Aopen+label%3A%22type%3A+bug%22) on GitHub.
+* With NetBox Branching earlier than v1.2.3, a Script run requested over REST logs "Running without the request processor ActiveBranchContextManager, it could not start". Upgrade NetBox Branching to v1.2.3 or later.
+
+Compared with NetBox's built-in Custom Scripts, some functions are not available
+yet. See [Limitations](features.md#limitations).
+
+---
+
 ## v0.2.0 (2026-11-25)
 
 !!! warning "Beta release"

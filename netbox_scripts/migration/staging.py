@@ -16,21 +16,23 @@ from . import source as legacy_source
 __all__ = ('stage',)
 
 
-def stage(proposed, modules):
+def stage(proposed, modules, run):
     """
     Create or reuse each proposed Project, declare its script files, and stage its content.
 
     Idempotent by identity: a Data Source Project resolves on the pair its unique constraint
-    already covers, an uploaded one on its deterministic key, and identical content resolves to
-    the revision that already holds it. Only a member that would publish a Script is declared,
-    the rest are staged as helper files. Returns one result mapping per Project, carrying
-    'refused' and its message in place of a revision where the model would not accept one.
+    already covers, an uploaded one on its deterministic key when migration staging created it for
+    that module, and identical content resolves to the revision that already holds it. Each upload
+    Project this creates is recorded on the run. Only a member that would publish a Script is
+    declared, the rest are staged as helper files. Returns one result mapping per Project, carrying
+    'refused' and its message in place of a revision where the Project is refused.
     """
     by_pk = {module.pk: module for module in modules}
+    records = plan.created_upload_projects()
     results = []
     for project_plan in proposed:
         try:
-            project, created = _project_for(project_plan)
+            project, created = _project_for(project_plan, run, records)
             members = [by_pk[pk] for pk in project_plan.module_pks]
             _declare(project, members)
             staged = _stage_content(project, members)
@@ -52,12 +54,20 @@ def stage(proposed, modules):
     return results
 
 
-def _project_for(project_plan):
+def _project_for(project_plan, run, records):
     """Return the Project one plan entry resolves to, and whether this call created it."""
+    upload = project_plan.source_type == ProjectSourceTypeChoices.UPLOAD
     existing = plan.existing_project(project_plan)
     if existing is not None:
+        # The gate checks both, so reaching either means the Project appeared or changed after it.
+        if upload and not plan.created_by_staging(project_plan, existing, records):
+            raise ValidationError(
+                _(
+                    'Script Project "{name}" holds this key, but migration staging has no record of creating '
+                    'it for this module. Review this conflict before staging again.'
+                ).format(name=existing.name)
+            )
         if existing.activation_policy != ActivationPolicyChoices.MANUAL:
-            # The inventory blocks this, so reaching it means the Project appeared since.
             raise ValidationError(
                 _(
                     'Script Project "{name}" is on the {policy} activation policy, so staging onto '
@@ -78,7 +88,11 @@ def _project_for(project_plan):
     # Validated rather than get_or_create'd, so a data path overlapping a project an operator
     # made by hand is refused instead of becoming a row the model forbids.
     project.full_clean()
-    project.save()
+    with transaction.atomic():
+        project.save()
+        if upload:
+            # Recorded in the Project's transaction, so a crash cannot leave it unrecorded.
+            run.record_mapping('created_upload_projects', {str(project.storage_key): project_plan.module_pks[0]})
     return project, True
 
 

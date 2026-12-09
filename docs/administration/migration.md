@@ -271,7 +271,7 @@ conditional branch. Inventory cannot determine whether an arbitrary branch runs
 in your deployment. Review it, then use the revision's validation result to
 check the staged source.
 
-The seven blocking codes are:
+The blocking codes are:
 
 | Code | What to check |
 |---|---|
@@ -282,6 +282,7 @@ The seven blocking codes are:
 | `import_unresolvable` | Inventory cannot resolve an unconditional external import on this host. Check the dependency or use a relative import for a Project-local helper. |
 | `project_not_manual` | A Project that staging would reuse has a non-manual activation policy. Set it to Manual before staging. |
 | `project_conflict` | An existing Project overlaps the proposed directory within the same Data Source. Resolve the overlap. |
+| `project_key_taken` | An uploaded module's proposed key is held by a Project that migration staging has no record of creating for that module, so staging and cutover refuse it. Review the conflict before staging again. |
 
 The import check excludes imports under supported `TYPE_CHECKING` or
 always-false guards, imports inside functions and imports handled by
@@ -322,6 +323,34 @@ Project-local Python helpers.
 Staging creates or reuses each proposed Project and stages its source. New
 Projects use **Manual** activation. Reused Projects must also have that policy.
 Staging itself does not activate a revision.
+
+Staging records the identity of each uploaded module's Project it creates in
+the migration run's journal, so the same or a later migration run can reuse it.
+Any other Project holding the proposed key blocks staging as
+`project_key_taken`.
+
+Projects that earlier plugin versions staged for uploaded modules lack this
+record. Inventory reports each one as `project_key_taken` when it proposes the
+module again. Until cutover records the migration map, they also prevent
+cutover, even when they have `valid` revisions.
+
+If staging refuses the open run because of these findings, delete only the
+reported Projects that its staging created, as [Before cutover](#before-cutover)
+describes, then run staging again to create and record them.
+
+If staging reports that cutover has begun, the `project_key_taken` findings for
+these Projects need no action, because the remaining passes use the migration
+map recorded at cutover. Do not delete Projects that serve migrated Scripts or
+are otherwise still needed.
+
+If a migration run staged by an earlier plugin version has reached `migrated`
+with [retained](#clean-up-built-in-modules) uploaded modules whose Projects
+migration staging has no record of creating, inventory reports those Projects
+as `project_key_taken`. These findings block staging for any later migration.
+
+Existing migrated Scripts remain unaffected. Keep their Projects and retained
+modules. No action is needed unless another migration is required. There is
+currently no supported recovery procedure for this case.
 
 Repeating staging reuses the same Projects. Unchanged source and Script File
 selection can reuse a revision. Changes can create another revision or add
@@ -377,10 +406,11 @@ remain unaffected. Do not resume submissions yet.
 Cutover refuses if staging has not run, the migration state does not allow it,
 built-in Custom Script Jobs are running or the worker check fails. Every mapped
 Project must exist and either serve a revision or have a `valid` revision
-available. A pending or invalid newest revision does not block a Project that
-already has a usable one. A revision left `validating` by a worker that stopped
-is validated again by the next staging pass once its 30-minute lease has
-expired.
+available. An uploaded module's Project counts only if migration staging
+created it for that module. A pending or invalid newest revision does not block
+a Project that already has a usable one. A revision left `validating` by a
+worker that stopped is validated again by the next staging pass once its
+30-minute lease has expired.
 
 This check reads revision state, not source storage. Missing files can still
 make activation fail. Review activation results before repointing.
@@ -622,7 +652,9 @@ completion.
 
 You can stop without closing the built-in feature. Remove only Projects and
 revisions created by your trial migration. Staging results record `created` and
-`revision_created` for each successful Project result.
+`revision_created` for each successful Project result. Since later passes
+report reused Projects and revisions as `false`, check the results of every
+staging Job in the run.
 
 Staging can change an existing Project's declarations or accepted source.
 Compare reused Projects with their pre-migration state rather than deleting

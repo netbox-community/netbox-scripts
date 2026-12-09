@@ -87,7 +87,7 @@ class CutoverTestCase(RQQueueTestMixin, TestCase):
         # The fence refuses unless what was staged can be served. The verdict is forced rather
         # than validated, because this suite covers what the crossing captures and closes.
         modules = legacy_source.legacy_modules()
-        staged = staging.stage(plan.group(modules), modules)
+        staged = staging.stage(plan.group(modules), modules, self.migration)
         ScriptProjectRevision.objects.filter(pk__in=[item['revision_pk'] for item in staged]).update(
             status=RevisionStatusChoices.VALID
         )
@@ -1345,6 +1345,45 @@ class CutoverServabilityTestCase(LegacySourceMixin, TestCase):
         self.assertIn(added, str(caught.exception))
         self.assertIn('has not been staged', str(caught.exception))
 
+    def test_an_unrelated_project_holding_an_upload_key_stops_the_fence(self):
+        # A valid revision of its own, which would otherwise carry it past the guard.
+        project = self.unrelated_upload_project()
+        ScriptProjectRevision.objects.create(project=project, digest='a' * 64, status=RevisionStatusChoices.VALID)
+        self.stage_all()
+
+        blocked = {entry['project_key']: entry['reason'] for entry in cutover.unservable_projects(self.migration)}
+
+        self.assertIn('because another Project holds its key', blocked.get(project.key, ''))
+
+    def test_an_unrelated_project_serving_an_upload_key_stops_the_fence_too(self):
+        project = self.unrelated_upload_project()
+        project.active_revision = ScriptProjectRevision.objects.create(
+            project=project, digest='a' * 64, status=RevisionStatusChoices.ACTIVE
+        )
+        project.save(update_fields=('active_revision',))
+        self.stage_all()
+
+        blocked = {entry['project_key']: entry['reason'] for entry in cutover.unservable_projects(self.migration)}
+
+        self.assertIn('because another Project holds its key', blocked.get(project.key, ''))
+
+    def test_a_module_sharing_the_owners_key_stops_the_fence(self):
+        real = plan._key
+
+        def shared_upload_key(stem, identity):
+            return 'shared-key' if identity[0] == ProjectSourceTypeChoices.UPLOAD else real(stem, identity)
+
+        with mock.patch.object(plan, '_key', shared_upload_key):
+            self.stage_and_validate()
+            self.assertEqual(cutover.unservable_projects(self.migration), [])
+            # Sorts before provision.py, so the Project's owner is the key's last proposal.
+            self.legacy_uploaded_module('aaa.py', SYNCED_SCRIPT)
+            proposals = [item.name for item in plan.group(legacy_source.legacy_modules()) if item.key == 'shared-key']
+            blocked = {entry['project_key']: entry['reason'] for entry in cutover.unservable_projects(self.migration)}
+
+        self.assertEqual(proposals, ['aaa', 'provision'])
+        self.assertIn('because another Project holds its key', blocked.get('shared-key', ''))
+
     def test_the_fence_crosses_once_every_project_can_be_served(self):
         self.stage_and_validate()
 
@@ -1380,3 +1419,17 @@ class CutoverServabilityTestCase(LegacySourceMixin, TestCase):
         self.migration.refresh_from_db()
         self.assertEqual(self.migration.state, MigrationStateChoices.CUTOVER)
         self.assertTrue(self.migration.step_done(cutover.STEP))
+
+    def test_a_crossing_left_without_the_record_still_resumes_and_activates(self):
+        # A cutover captured by a build that recorded no Project ownership.
+        self.stage_and_validate()
+        cutover.enter_cutover(self.migration)
+        self.migration.journal.pop('created_upload_projects')
+        self.crash_after_closing(MigrationStateChoices.CUTOVER)
+        self.assertNotIn('created_upload_projects', MigrationRun.objects.get(pk=self.migration.pk).journal)
+
+        cutover.enter_cutover(self.migration)
+        results = cutover.activate_staged(self.migration)
+
+        self.assertTrue(self.migration.step_done(cutover.STEP))
+        self.assertEqual(sorted(result['outcome'] for result in results), ['activated', 'activated'])

@@ -20,12 +20,12 @@ from extras.models import EventRule, Notification
 from users.models import ObjectPermission
 from utilities.rqworker import get_all_workers, get_queue_for_model
 
-from ..choices import MigrationStateChoices, RevisionStatusChoices
+from ..choices import MigrationStateChoices, ProjectSourceTypeChoices, RevisionStatusChoices
 from ..constants import PENDING_VERDICT_REVISION_STATUSES
 from ..models import ScriptProject, ScriptProjectRevision
 from ..projects import activation
 from ..storage.exceptions import ActivationError, RevisionCorruptError, StorageError
-from . import mapping
+from . import mapping, plan
 from . import source as legacy_source
 from .locking import serialized_migration_step
 
@@ -140,14 +140,22 @@ def unservable_projects(run):
     Return one entry per mapped Project that could not be put into service, empty when every one can.
 
     Each entry is {'project_key', 'reason'}. Reads only, and covers the modules the map names rather
-    than the ones it could not map. Checks revision state rather than stored content, and returns
-    empty once the fence has captured.
+    than the ones it could not map. An uploaded module's key counts as staged only when migration staging
+    created the Project holding it for that module. Checks revision state rather than stored content,
+    and returns empty once the fence has captured.
     """
     # The capture commits the map before anything closes, so a run holding one is already past
     # the point where refusing could do anything but strand it.
     if mapping.recorded(run) is not None:
         return []
-    keys = mapping.project_keys(mapping.build_map())
+    modules = legacy_source.legacy_modules()
+    keys = mapping.project_keys(mapping.build_map(modules, resolve_existing=True))
+    # A list per key, since the key's truncated digest lets two modules share one.
+    uploads = {}
+    for proposal in plan.group(modules):
+        if proposal.source_type == ProjectSourceTypeChoices.UPLOAD:
+            uploads.setdefault(proposal.key, []).append(proposal)
+    records = plan.created_upload_projects()
     projects = {project.key: project for project in ScriptProject.objects.filter(key__in=keys)}
     by_project = {}
     columns = ScriptProjectRevision.objects.only('pk', 'project_id', 'status', 'created', 'last_validation_failure')
@@ -158,6 +166,11 @@ def unservable_projects(run):
         project = projects.get(key)
         if project is None:
             blocked.append({'project_key': key, 'reason': str(_('has not been staged'))})
+            continue
+        if any(not plan.created_by_staging(proposal, project, records) for proposal in uploads.get(key, ())):
+            blocked.append(
+                {'project_key': key, 'reason': str(_('has not been staged, because another Project holds its key'))}
+            )
             continue
         revisions = by_project.get(project.pk, [])
         if not revisions:

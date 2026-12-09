@@ -1,6 +1,7 @@
 import json
 import pickle
 import tempfile
+import unittest
 import uuid
 from contextlib import contextmanager
 from datetime import timedelta
@@ -25,6 +26,7 @@ from extras.choices import EventRuleActionChoices, LogLevelChoices
 from extras.models import EventRule, Tag, Webhook
 from netbox.context import current_request
 from netbox.context_managers import event_tracking
+from netbox.registry import registry
 from netbox_scripts.execution.context import PostCommitError, ScriptNotExecutableError, run_script, script_class_context
 from netbox_scripts.jobs import NetBoxScriptJob
 from netbox_scripts.models import (
@@ -641,6 +643,10 @@ RETURNS_ITS_PAYLOAD = (
 A_SUMMARY = {'version': 1, 'fields': [{'name': 'label', 'label': 'Label', 'state': 'redacted'}]}
 
 
+# TODO: Remove together with the check in NetBoxScriptJob._run_now().
+HAS_JOB_CLASSIFICATION = hasattr(Job, 'source')
+
+
 class PicklesAtProtocolFiveOnly:
     """An input value only pickle protocol 5 can serialize, which rq uses."""
 
@@ -897,6 +903,51 @@ class EnqueueRunTestCase(RQQueueTestMixin, ScriptJobTestMixin, TestCase):
         own = {'id', 'job_id', 'created'}
         for field in (f.name for f in Job._meta.concrete_fields if f.name not in own):
             self.assertEqual(getattr(immediate, field), getattr(queued, field), field)
+
+    @unittest.skipUnless(HAS_JOB_CLASSIFICATION, 'this NetBox records no Job classification')
+    def test_an_immediate_run_records_a_requested_classification(self):
+        self.publish({'deploy.py': MAKES_A_TAG})
+        seen = {}
+
+        with patch.object(NetBoxScriptJob, 'run', lambda runner, **kwargs: seen.update(kwargs)):
+            job = NetBoxScriptJob.enqueue_run(
+                self.script(), data={}, commit=True, user=self.user, immediate=True, source='custom', is_system=True
+            )
+        job.refresh_from_db()
+
+        self.assertEqual(job.source, 'custom')
+        self.assertIs(job.is_system, True)
+        self.assertEqual(seen['module_path'], 'deploy')
+        # As for a queued run, neither reaches run().
+        self.assertFalse({'source', 'is_system'} & seen.keys())
+
+    @unittest.skipUnless(HAS_JOB_CLASSIFICATION, 'this NetBox records no Job classification')
+    def test_an_immediate_run_of_a_registered_system_job_is_marked_as_one(self):
+        self.publish({'deploy.py': MAKES_A_TAG})
+
+        with (
+            patch.dict(registry['system_jobs'], {NetBoxScriptJob: {'interval': 60}}),
+            patch.object(NetBoxScriptJob, 'handle'),
+        ):
+            job = self.run_job()
+        job.refresh_from_db()
+
+        self.assertIs(job.is_system, True)
+
+    @unittest.skipUnless(HAS_JOB_CLASSIFICATION, 'this NetBox records no Job classification')
+    def test_an_immediate_run_keeps_a_requested_classification_over_the_registry(self):
+        self.publish({'deploy.py': MAKES_A_TAG})
+
+        with (
+            patch.dict(registry['system_jobs'], {NetBoxScriptJob: {'interval': 60}}),
+            patch.object(NetBoxScriptJob, 'handle'),
+        ):
+            job = NetBoxScriptJob.enqueue_run(
+                self.script(), data={}, commit=True, user=self.user, immediate=True, is_system=False
+            )
+        job.refresh_from_db()
+
+        self.assertIs(job.is_system, False)
 
     def test_an_interrupted_immediate_run_leaves_a_terminated_row(self):
         self.publish({'deploy.py': MAKES_A_TAG})

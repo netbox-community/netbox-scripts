@@ -38,7 +38,7 @@ not a list of unsupported APIs alone.
 | `netbox.api.viewsets.mixins.BulkUpdateModelMixin.get_bulk_update_queryset` | `api/views.py` | Orders Script bulk updates by primary key to match synchronization. NetBox v4.7.4 and later also lock the whole batch in that order before saving. |
 | `netbox.api.viewsets.mixins.BulkDestroyModelMixin.get_bulk_destroy_queryset` | `api/views.py` | Orders Project bulk deletes by name and primary key, the REST mixin's lock order. NetBox deletes the batch in that order inside one transaction, which holds each deleted Project's write lock until it ends. |
 | `utilities.exceptions.PermissionsViolation` | `projects/permissions.py`, `api/views.py` | Rejects child writes outside the user's object-permission scope through NetBox's enclosing rollback path. |
-| `utilities.exceptions.AbortRequest` | `models/projects.py`, `forms/model_forms/projects.py` | Refuses a form or model save. REST returns 400, and the UI displays the message on the form. Documented in `docs/plugins/development/exceptions.md` and handled by `NetBoxModelViewSet.dispatch`, `ObjectEditView.post` and both bulk views. |
+| `utilities.exceptions.AbortRequest` | `models/projects.py`, `forms/model_forms/projects.py`, `migration/staging.py` | Refuses a form or model save. REST returns 400, and the UI displays the message on the form. Documented in `docs/plugins/development/exceptions.md` and handled by `NetBoxModelViewSet.dispatch`, `ObjectEditView.post` and both bulk views. Migration staging reads its `message` to report a refused Project. |
 | `netbox.views.generic.BulkDeleteView.post` | `views/projects.py` | Deletes the selected Projects one `delete()` call at a time, in the order of the view's queryset and inside one transaction. The queryset orders them by name and primary key, so their write locks follow the REST mixin's lock order and are held until the batch ends. |
 | `netbox.views.generic.BulkEditView.pre_save_operations` | `views/projects.py` | Runs the source-field permission check before each save in NetBox's bulk-edit transaction. The check reads the undocumented `_nullify` list used by **Set null**. |
 | `netbox.views.generic.BulkEditView._update_objects` | `views/projects.py` | Acquires every selected Project's write lock in the REST mixin's lock order before NetBox loads the objects to update. Relies on NetBox's enclosing bulk-edit transaction to retain those locks through commit or rollback. The canary checks hook availability, and the view and locking tests cover read ordering and lock lifetime. |
@@ -148,20 +148,28 @@ exception to trigger dry-run rollback, so it defines its own equivalent.
 
 ## The advisory-lock namespaces
 
-The plugin also depends on two PostgreSQL advisory-lock namespaces, which are
+The plugin also depends on three PostgreSQL advisory-lock namespaces, which are
 not symbols in the table:
 
 - `(770100, .)` for Projects, keyed by `storage_key` in `storage/locks.py`.
 - `(770101, 1)` for the migration run in `models/migration.py`.
+- `(770102, 1)` for Project creates and Data Source path claims in
+  `models/projects.py`.
 
-The migration namespace is derived from the Project namespace. Changing the
-first changes both.
+The migration and allocation namespaces are derived from the Project namespace.
+Changing the first changes all three.
 
 Session-level locks use `django_pg_utils.advisory_lock` from `django-pgware`,
 which NetBox supplies through its pinned requirements and uses in
 `netbox/jobs.py`, `extras/jobs.py` and `ipam/api/views.py`. Database-only Project
 and declaration writes use `project_write_lock()` on the same Project key via
 `pg_advisory_xact_lock`. That lock lasts until the enclosing transaction ends.
+Every Project create, and every save that moves a Data Source Project's source
+or path, also takes the allocation lock after its Project lock and holds it
+until the transaction ends. A path claim repeats the overlap check under it.
+A single allocation key avoids lock ordering between Data Sources. A transaction
+that writes several existing Projects must take their Project locks before its
+first create or claim, as the REST lock-order mixin and both bulk views do.
 
 **Separation from NetBox's locks depends on the numeric keys, not their arity.**
 PostgreSQL separates one-bigint keys from two-integer keys, but NetBox uses both.
@@ -172,8 +180,8 @@ scope in `extras/jobs.py` and at transaction scope in
 
 NetBox's keys are registered in `ADVISORY_LOCK_KEYS` in `netbox/constants.py` or
 hashed per tree by `utilities/ltree.py` triggers. The registered range recorded
-here is 100100 to 120100, separate from 770100 and 770101. The canary checks every
-registered key against both plugin namespaces and fails the `feature`-branch
+here is 100100 to 120100, separate from 770100 to 770102. The canary checks every
+registered key against every plugin namespace and fails the `feature`-branch
 check on a collision. Check the live constants when upgrading.
 
 Like `django_rq` and `strawberry`, the advisory-lock helper is supplied by NetBox

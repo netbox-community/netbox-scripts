@@ -1,10 +1,11 @@
 import uuid
+from contextlib import contextmanager
 
 from django.contrib.postgres.constraints import ExclusionConstraint
 from django.contrib.postgres.fields import BigIntegerRangeField, RangeOperators
 from django.core.exceptions import ValidationError
 from django.core.validators import RegexValidator
-from django.db import models, router
+from django.db import DEFAULT_DB_ALIAS, connections, models, router, transaction
 from django.db.models import Case, F, Func, Q, Value, When
 from django.urls import reverse
 from django.utils.functional import cached_property
@@ -21,10 +22,14 @@ from ..constants import (
     GATED_SOURCE_FIELDS,
     UNSTORED_REVISION_STATUSES,
 )
-from ..storage.locks import project_write_lock
+from ..storage.locks import ADVISORY_LOCK_NAMESPACE, project_write_lock
 from ..storage.script_files import EMPTY_SNAPSHOT_DIGEST
 from ..utils import data_source_relative_path
 from ..validators import data_paths_overlap, normalize_data_path
+
+#
+# Constants
+#
 
 # What the detail view says about a newest revision that is not the active one. Phrased for an
 # operator asking "is my script live, and if not why", so it names the step in progress rather
@@ -47,6 +52,29 @@ _REUSED_SOURCE_STATE_SUMMARIES = {
     RevisionStatusChoices.INVALID: _('Reused source failed validation.'),
     RevisionStatusChoices.RETIRED: _('Reused source is valid and waiting to be activated.'),
 }
+
+ALLOCATION_LOCK_NAMESPACE = ADVISORY_LOCK_NAMESPACE + 2
+# A shared key avoids lock ordering between Data Sources.
+ALLOCATION_LOCK_KEY = 1
+
+
+#
+# Locks
+#
+
+
+@contextmanager
+def project_allocation_lock(*, using=DEFAULT_DB_ALIAS):
+    """Serialize Project creates and Data Source path claims until the outermost transaction commits or rolls back."""
+    with transaction.atomic(using=using):
+        with connections[using].cursor() as cursor:
+            cursor.execute('SELECT pg_advisory_xact_lock(%s, %s)', (ALLOCATION_LOCK_NAMESPACE, ALLOCATION_LOCK_KEY))
+        yield
+
+
+#
+# Models
+#
 
 
 class ScriptProject(PrimaryModel):
@@ -224,11 +252,8 @@ class ScriptProject(PrimaryModel):
             and self.data_source_id
             and 'data_path' not in errors
         ):
-            conflict = self._overlapping_sibling()
-            if conflict is not None:
-                errors['data_path'] = _(
-                    'This data path overlaps with project "{name}" ({path}) on the same data source.'
-                ).format(name=conflict.name, path=conflict.data_path or _('the data source root'))
+            if (overlap_error := self._data_path_overlap_error(self.data_source_id, self.data_path)) is not None:
+                errors['data_path'] = overlap_error
 
         if (pointer_error := self._active_revision_error()) is not None:
             errors['active_revision'] = pointer_error
@@ -293,11 +318,11 @@ class ScriptProject(PrimaryModel):
                     )
                     .first()
                 )
-            return self._save_project(*args, original=original, **kwargs)
+            return self._save_project(*args, alias=using, original=original, **kwargs)
 
-    def _save_project(self, *args, original=None, **kwargs):
+    def _save_project(self, *args, alias, original=None, **kwargs):
         """
-        Refuse immutable identity changes, unauthorized source moves and unusable active pointers.
+        Refuse immutable identity changes, unauthorized source moves, unusable active pointers and path overlaps.
 
         Restores the source markers from ``original``, and on a full save the active
         pointer too, so a stale assignment is discarded.
@@ -306,6 +331,7 @@ class ScriptProject(PrimaryModel):
         # paths, and storage_key's editable=False keeps it off both. This guard is the backstop
         # for ORM writes, which skip all of it.
         update_fields = normalize_update_fields(kwargs)
+        moving = set()
         if not self._state.adding:
             if original:
                 # Written by the source and activation services, never by a stale edit form.
@@ -323,29 +349,44 @@ class ScriptProject(PrimaryModel):
                     errors['storage_key'] = _('The storage key is immutable.')
                 if errors:
                     raise ValidationError(errors)
+                for field in GATED_SOURCE_FIELDS:
+                    attname = self._meta.get_field(field).attname
+                    if update_fields is not None and not {field, attname} & update_fields:
+                        continue
+                    # original, never self: the instance holds what the request loaded, and
+                    # the gap between those two is what this refuses to write back.
+                    if getattr(self, attname) != original[attname]:
+                        moving.add(field)
                 # None means no gate ran, so there is no user in scope and nothing to compare:
                 # an ORM write, one of the services, a test fixture.
-                if (authorized := getattr(self, AUTHORIZED_SOURCE_MOVES, None)) is not None:
-                    moving = set()
-                    for field in GATED_SOURCE_FIELDS:
-                        attname = self._meta.get_field(field).attname
-                        if update_fields is not None and not {field, attname} & update_fields:
-                            continue
-                        # original, never self: the instance holds what the request loaded, and
-                        # the gap between those two is what this refuses to write back.
-                        if getattr(self, attname) != original[attname]:
-                            moving.add(field)
-                    if unauthorized := moving - authorized:
-                        raise AbortRequest(
-                            _(
-                                'Another change to {fields} landed while this request was being '
-                                'authorized. Nothing was written. Reload the Script Project and try again.'
-                            ).format(fields=', '.join(sorted(unauthorized)))
-                        )
+                if (authorized := getattr(self, AUTHORIZED_SOURCE_MOVES, None)) is not None and (
+                    unauthorized := moving - authorized
+                ):
+                    raise AbortRequest(
+                        _(
+                            'Another change to {fields} landed while this request was being '
+                            'authorized. Nothing was written. Reload the Script Project and try again.'
+                        ).format(fields=', '.join(sorted(unauthorized)))
+                    )
 
         if update_fields is None or {'active_revision', 'active_revision_id'}.intersection(update_fields):
             if (pointer_error := self._active_revision_error()) is not None:
                 raise ValidationError({'active_revision': pointer_error})
+        # Where the row stands after this save, a partial save keeping the stored value of a field it leaves out.
+        source_id, path = self.data_source_id, self.data_path
+        if original:
+            source_id = self.data_source_id if 'data_source' in moving else original['data_source_id']
+            path = self.data_path if 'data_path' in moving else original['data_path']
+        claims_path = (
+            self.source_type == ProjectSourceTypeChoices.DATA_SOURCE
+            and source_id
+            and (original is None or {'data_source', 'data_path'} & moving)
+        )
+        if original is None or claims_path:
+            # The enclosing Project transaction keeps this lock through the save below.
+            with project_allocation_lock(using=alias):
+                if claims_path and (overlap_error := self._data_path_overlap_error(source_id, path, alias)) is not None:
+                    raise AbortRequest(overlap_error)
         super().save(*args, **kwargs)
 
     def delete(self, using=None, keep_parents=False):
@@ -553,20 +594,23 @@ class ScriptProject(PrimaryModel):
         """Return the alias this instance's persisted state should be read from."""
         return self._state.db or router.db_for_read(type(self), instance=self)
 
-    def _overlapping_sibling(self):
-        """Return a project on the same Data Source whose path contains or sits under this one's, if any."""
+    def _data_path_overlap_error(self, data_source_id, data_path, using=None):
+        """Return the error for another Project on data_source_id whose path overlaps data_path, or None."""
         siblings = (
             type(self)
-            .objects.using(self._read_alias())
+            .objects.using(using or self._read_alias())
             .filter(
                 source_type=ProjectSourceTypeChoices.DATA_SOURCE,
-                data_source=self.data_source,
+                data_source_id=data_source_id,
             )
             .exclude(pk=self.pk)
+            .values_list('name', 'data_path')
         )
-        for other in siblings:
-            if data_paths_overlap(self.data_path, other.data_path):
-                return other
+        for name, other_path in siblings:
+            if data_paths_overlap(data_path, other_path):
+                return _('This data path overlaps with project "{name}" ({path}) on the same data source.').format(
+                    name=name, path=other_path or _('the data source root')
+                )
         return None
 
 

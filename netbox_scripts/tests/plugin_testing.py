@@ -1,11 +1,17 @@
 import pickle
 import shutil
 import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from unittest import mock
 
-from django.db import DEFAULT_DB_ALIAS, OperationalError, connections
+from django.db import DEFAULT_DB_ALIAS, OperationalError, connection, connections, transaction
 from django.test.html import parse_html
+from django.utils.text import slugify
 
 from core.models import Job, ObjectType
+from netbox_scripts.choices import ProjectSourceTypeChoices
 from netbox_scripts.jobs import ProjectScriptFileRefreshJob
 from netbox_scripts.models import NetBoxScript, ScriptProject
 from netbox_scripts.runtime.naming import PRIVATE_ROOT
@@ -129,6 +135,85 @@ class SecondSession:
                 return True
             self.connection.rollback()
             return False
+
+
+@contextmanager
+def claimed_while_waiting(data_source, data_path, *, name):
+    """Simulate a competing path claim on this Data Source immediately before a save's overlap check."""
+    real_check = ScriptProject._data_path_overlap_error
+
+    def claim_then_check(project, data_source_id, path, using=None):
+        # Only save() passes an alias, so clean() still sees the source as it was.
+        if using is not None and data_source_id == data_source.pk:
+            projects = ScriptProject.objects.using(using)
+            if not projects.filter(data_source=data_source, data_path=data_path).exists():
+                # bulk_create() skips save(), and with it this check.
+                projects.bulk_create(
+                    [
+                        ScriptProject(
+                            name=name,
+                            key=slugify(name),
+                            source_type=ProjectSourceTypeChoices.DATA_SOURCE,
+                            data_source=data_source,
+                            data_path=data_path,
+                        )
+                    ]
+                )
+        return real_check(project, data_source_id, path, using)
+
+    with mock.patch.object(ScriptProject, '_data_path_overlap_error', claim_then_check):
+        yield
+
+
+@contextmanager
+def created_in_another_session(*projects):
+    """
+    Save the first project in another session, holding its transaction open until this session waits on a lock.
+
+    Yields an event set once this session is seen waiting. The other session then saves the rest and commits, as it
+    also does when the block ends first. Lock waits in either session are bounded at ten seconds within the block.
+    """
+    inserted, blocked, released = threading.Event(), threading.Event(), threading.Event()
+    with connection.cursor() as cursor:
+        cursor.execute('SELECT pg_backend_pid()')
+        pid = cursor.fetchone()[0]
+
+    def hold():
+        try:
+            with transaction.atomic():
+                with connection.cursor() as cursor:
+                    cursor.execute("SET LOCAL lock_timeout = '10s'")
+                projects[0].full_clean()
+                projects[0].save()
+                inserted.set()
+                for _poll in range(200):
+                    with connection.cursor() as cursor:
+                        cursor.execute('SELECT 1 FROM pg_locks WHERE pid = %s AND NOT granted', [pid])
+                        if cursor.fetchone():
+                            blocked.set()
+                            break
+                    if released.wait(0.05):
+                        break
+                for project in projects[1:]:
+                    project.full_clean()
+                    project.save()
+        finally:
+            connection.close()
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        committed = executor.submit(hold)
+        if not inserted.wait(10):
+            committed.result(timeout=10)
+            raise AssertionError('The other session never saved its first project.')
+        with connection.cursor() as cursor:
+            cursor.execute("SET lock_timeout = '10s'")
+        try:
+            yield blocked
+        finally:
+            released.set()
+            with connection.cursor() as cursor:
+                cursor.execute('RESET lock_timeout')
+            committed.result(timeout=10)
 
 
 #

@@ -4,7 +4,7 @@ Resolve every NetBox internal this plugin depends on, so a removal fails CI befo
 Each probe names a module and an attribute chain, spelled `module:attr.attr['key']`, and is
 resolved after django.setup(). One that no longer resolves is reported under the row of
 docs/development/netbox-internals.md it belongs to. Two further checks refuse a core advisory-lock
-key that has landed on either namespace the plugin claims, and a NetBox that skipped the plugin at
+key that has landed on any namespace the plugin claims, and a NetBox that skipped the plugin at
 settings load for being outside its version range.
 
 Usage: `python scripts/check_netbox_internals.py --netbox /path/to/netbox/netbox`, with
@@ -25,6 +25,7 @@ from pathlib import Path
 PLUGIN_LOCK_NAMESPACES = (
     'netbox_scripts.storage.locks:ADVISORY_LOCK_NAMESPACE',
     'netbox_scripts.models.migration:MIGRATION_LOCK_NAMESPACE',
+    'netbox_scripts.models.projects:ALLOCATION_LOCK_NAMESPACE',
 )
 
 # One entry per table row, in table order: the row's symbol text, then one probe per thing it names.

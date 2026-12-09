@@ -15,6 +15,7 @@ from core.choices import JobStatusChoices
 from core.exceptions import JobFailed
 from core.models import Job, ObjectType
 from netbox.jobs import JobRunner
+from netbox.registry import registry
 from utilities.rqworker import get_queue_for_model
 
 from .. import branching
@@ -250,6 +251,12 @@ class NetBoxScriptJob(JobRunner):
             notifications=kwargs.pop('notifications'),
             data=cls._row_data(payload),
         )
+        # Record the Job's source and system classification as JobRunner.enqueue() does.
+        # TODO: Remove this check once NetBox v4.8 is the minimum supported version.
+        if hasattr(Job, 'source'):
+            job.source = kwargs.pop('source', None) or cls.source
+            is_system = kwargs.pop('is_system', None)
+            job.is_system = cls in registry['system_jobs'] if is_system is None else is_system
         job.full_clean()
         with transaction.atomic(durable=True):
             job.save()

@@ -76,6 +76,7 @@ not a list of unsupported APIs alone.
 | `core.models.Job.start` | `migration/references.py` | Starts only a pending or scheduled Job with no recorded start, from NetBox v4.7.5. A task fetched before cancellation cannot run the Job the cancellation failed, so the reference pass considers a cancelled run for replay while its Job is still failed with no recorded start. Requeue and Enqueue return a Job to pending and clear its start, which the pass holds back. |
 | `netbox.jobs.JobRunner.handle` | `jobs/scripts.py`, `migration/cutover.py` | Attempts to queue a recurring Job's next occurrence before marking the Job finished, from NetBox v4.7.5. Cutover completes only when no built-in Custom Script Job is waiting or running after its last closure, and a run that reads finished has already queued any successor. The Script runner overrides `handle()` to refresh the queued Job's owner before delegating execution to NetBox and to detect deleted owners. |
 | `netbox.jobs.JobRunner._reschedule` | `jobs/scripts.py` | Queues a recurring Job's next occurrence through the runner's `enqueue()` with the keyword arguments `handle()` received, which carry the run's input summary and its notification inheritance to each successor. The `owner_deleted` flag is forwarded through the same keyword arguments, allowing `enqueue()` to reject the next occurrence. |
+| `netbox.registry.registry['system_jobs']` | `jobs/scripts.py` | Resolves an immediate Script run's system job classification when no explicit override is supplied, as `JobRunner.enqueue()` does for a queued run. Used on NetBox v4.8 and later. |
 | `rq.exceptions.NoSuchJobError` | `migration/cutover.py` | Handles a missing RQ task. Capture warns and leaves the Job waiting, which keeps cutover incomplete, because `Job.enqueue()` saves the row before `on_commit()` queues the task. Cancellation treats the task as already deleted. |
 | `netaddr.IPAddress` and `.IPNetwork` | `migration/cutover.py` | The values an IP address or network variable cleans to, recorded as text the replacement's form field parses back. `netaddr` arrives with NetBox, which the plugin relies on without declaring. |
 | `core.models.AutoSyncRecord` | `migration/cutover.py` | Removes built-in synchronization registrations. These use the **concrete** `ManagedFile` content type, unlike Job and Event Rule references to the proxy. |
@@ -212,8 +213,12 @@ remove the local loop.
 **Job data before execution.** `Job.enqueue()` has no argument for setting the
 new Job row's `data`. With `immediate=True`, it also invokes the handler before
 returning. The plugin therefore creates the immediate Job itself so revision
-provenance exists before execution. A row-data argument or a documented
-post-save, pre-handler hook would remove that duplication.
+provenance exists before execution. On NetBox v4.8 and later, that Job also
+records the source and system classification `JobRunner.enqueue()` would
+resolve. A row-data argument or a documented post-save, pre-handler hook would
+remove that duplication. `JobRunner.source` and the two Job fields stay out of
+the table until v4.8 is the minimum supported version, because the canary test
+checks every row on each NetBox the suite runs against.
 
 **A legacy export service.** Migration needs serializable module and class
 records, content checksums, Data Source references, repository paths, source

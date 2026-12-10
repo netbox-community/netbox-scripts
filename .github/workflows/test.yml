@@ -65,6 +65,8 @@ jobs:
   test:
     name: >-
       py${{ matrix.python-version }} / netbox-${{ matrix.netbox-ref }}${{
+      matrix.postgres-version != 'latest'
+      && format(' / postgres-{0}', matrix.postgres-version) || '' }}${{
       matrix.coverage && ' (coverage)' || '' }}
     needs: lint
     runs-on: ubuntu-latest
@@ -88,12 +90,19 @@ jobs:
           - 'v4.7.5'
           - 'main'
           - 'feature'
+        # An axis, so the include below adds a leg rather than merging into one.
+        postgres-version: ['latest']
         include:
           - coverage: false
           # One leg: line coverage does not vary by Python or core version.
           - python-version: '3.14'
             netbox-ref: 'main'
             coverage: true
+          # The oldest supported stack, with NetBox's minimum PostgreSQL.
+          - python-version: '3.12'
+            netbox-ref: 'v4.7.5'
+            postgres-version: '15'
+            coverage: false
     services:
       redis:
         image: redis
@@ -105,7 +114,7 @@ jobs:
           --health-timeout 5s
           --health-retries 5
       postgres:
-        image: postgres
+        image: postgres:${{ matrix.postgres-version }}
         env:
           POSTGRES_USER: netbox
           POSTGRES_PASSWORD: netbox

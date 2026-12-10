@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.http import QueryDict
 from django.test import override_settings
 from django.urls import reverse
 from django.utils.html import escape
@@ -694,6 +695,14 @@ class ResultViewTestCase(RunViewTestMixin, TestCase):
         job.save()
         return job
 
+    @staticmethod
+    def long_log():
+        """Return 60 Script log lines, more than a page of 50 holds with its five orphans."""
+        return [
+            {'time': '2026-07-30T12:00:00+00:00', 'status': 'info', 'message': f'Line {number}', 'obj': None}
+            for number in range(1, 61)
+        ]
+
     def test_a_job_of_another_type_sharing_the_key_is_not_found(self):
         # Repointed history is the first thing to put foreign Jobs onto plugin object ids.
         self.grant('view', 'run')
@@ -880,6 +889,76 @@ class ResultViewTestCase(RunViewTestMixin, TestCase):
 
         self.assertEqual(response.context['log_threshold'], LogLevelChoices.LOG_INFO)
 
+    def test_a_long_log_offers_its_other_pages(self):
+        self.grant('view', 'run')
+        self.grant('view', model=Job)
+        job = self.finished_job(log=self.long_log())
+
+        response = self.client.get(self.url('result', job_pk=job.pk))
+
+        self.assertTemplateUsed(response, 'inc/paginator.html')
+        self.assertEqual(response.context['table'].paginator.num_pages, 2)
+        self.assertIs(response.context['page'], response.context['table'].page)
+        self.assertIs(response.context['paginator'], response.context['table'].paginator)
+        page = self.client.get(self.url('result', job_pk=job.pk), {'page': 2}).context['table'].page
+        self.assertEqual([row.record['message'] for row in page], [f'Line {number}' for number in range(51, 61)])
+
+    def test_a_threshold_change_keeps_the_page_size_and_starts_on_the_first_page(self):
+        self.grant('view', 'run')
+        self.grant('view', model=Job)
+        job = self.finished_job(log=self.long_log())
+
+        response = self.client.get(
+            self.url('result', job_pk=job.pk), {'page': 2, 'per_page': 25, 'log_threshold': 'info'}
+        )
+
+        for level in LogLevelChoices.values():
+            self.assertContains(response, escape(f'?per_page=25&log_threshold={level}'))
+
+    def test_the_paginator_follows_the_placement_preference(self):
+        self.grant('view', 'run')
+        self.grant('view', model=Job)
+        job = self.finished_job()
+        self.user.config.set('pagination.placement', 'both', commit=True)
+
+        response = self.client.get(self.url('result', job_pk=job.pk))
+
+        self.assertTemplateUsed(response, 'inc/paginator.html', count=2)
+
+    def test_a_page_switch_swaps_only_the_script_log(self):
+        self.grant('view', 'run')
+        self.grant('view', model=Job)
+        job = self.finished_job(log=self.long_log())
+
+        full = self.client.get(self.url('result', job_pk=job.pk))
+        swap = self.client.get(
+            self.url('result', job_pk=job.pk),
+            {'page': 2, 'per_page': 25, 'log_threshold': 'info'},
+            headers={'hx-request': 'true', 'hx-target': 'script-log'},
+        )
+
+        self.assertContains(full, 'id="script-log"')
+        # The flag NetBox's paginator renders its swap links from.
+        self.assertIs(full.context.get('htmx'), True)
+        self.assertTemplateUsed(full, 'inc/table_htmx.html')
+        self.assertTemplateUsed(swap, 'netbox_scripts/inc/netboxscript_result_log.html')
+        self.assertTemplateNotUsed(swap, 'netbox_scripts/inc/netboxscript_result_body.html')
+        self.assertEqual(swap.context['table'].page.number, 2)
+        self.assertContains(swap, escape('?per_page=25&log_threshold=debug'))
+
+    def test_a_history_restore_gets_the_whole_page(self):
+        self.grant('view', 'run')
+        self.grant('view', model=Job)
+        job = self.finished_job(log=self.long_log())
+
+        response = self.client.get(
+            self.url('result', job_pk=job.pk),
+            {'page': 2},
+            headers={'hx-request': 'true', 'hx-history-restore-request': 'true'},
+        )
+
+        self.assertTemplateUsed(response, 'netbox_scripts/netboxscript_result.html')
+
     def test_a_finished_run_does_not_poll(self):
         self.grant('view', 'run')
         self.grant('view', model=Job)
@@ -900,8 +979,8 @@ class ResultViewTestCase(RunViewTestMixin, TestCase):
 
         content = self.client.get(self.url('result', job_pk=job.pk)).content.decode()
 
-        self.assertIn('hx-trigger="every 5s"', content)
-        self.assertIn('hx-swap="outerHTML"', content)
+        # NetBox's paginator and htmx table carry hx-swap too, so the poll's attributes are matched together.
+        self.assertIn('hx-trigger="every 5s" hx-swap="outerHTML"', content)
 
     def test_a_scheduled_run_polls_less_often(self):
         # A scheduled run can be days out, so it is not worth the rate of one already moving.
@@ -925,6 +1004,27 @@ class ResultViewTestCase(RunViewTestMixin, TestCase):
         content = self.client.get(f'{self.url("result", job_pk=job.pk)}?log_threshold=debug').content.decode()
 
         self.assertIn('log_threshold=debug" hx-trigger', content)
+
+    def test_the_poll_that_sees_the_run_finish_keeps_the_page_and_its_size(self):
+        self.grant('view', 'run')
+        self.grant('view', model=Job)
+        # The log is recorded as the run ends, so the page polling it has no second page yet.
+        job = self.finished_job(log=[])
+        job.status = JobStatusChoices.STATUS_RUNNING
+        job.save()
+        poll_url = self.client.get(
+            self.url('result', job_pk=job.pk), {'page': 2, 'per_page': 25, 'sort': 'index'}
+        ).context['poll_url']
+        job.data['log'] = self.long_log()
+        job.status = JobStatusChoices.STATUS_COMPLETED
+        job.save()
+
+        response = self.client.get(poll_url, headers={'hx-request': 'true'})
+
+        table = response.context['table']
+        self.assertTemplateUsed(response, 'inc/paginator.html')
+        self.assertEqual((table.page.number, table.paginator.per_page), (2, 25))
+        self.assertNotIn('sort', QueryDict(poll_url.partition('?')[2]))
 
     def test_a_poll_returns_the_body_alone(self):
         self.grant('view', 'run')

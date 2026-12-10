@@ -5,6 +5,7 @@ from datetime import datetime
 from django.contrib import messages
 from django.core.exceptions import ValidationError
 from django.shortcuts import get_object_or_404, redirect, render
+from django.utils.http import urlencode
 from django.utils.translation import gettext_lazy as _
 
 from core.choices import JobStatusChoices
@@ -291,9 +292,10 @@ class NetBoxScriptResultView(generic.ObjectView):
     queryset = NetBoxScript.objects.select_related('project')
     template_name = 'netbox_scripts/netboxscript_result.html'
     partial_template_name = 'netbox_scripts/inc/netboxscript_result_body.html'
+    log_template_name = 'netbox_scripts/inc/netboxscript_result_log.html'
 
     def get(self, request, pk, job_pk, **kwargs):
-        """Render one run's logs, or the body alone when the page is polling itself."""
+        """Render one run's logs, the body alone for the page's poll, or the Script log alone for its links."""
         script = self.get_object(pk=pk)
         job = get_object_or_404(
             Job.objects.restrict(request.user, 'view'),
@@ -307,6 +309,11 @@ class NetBoxScriptResultView(generic.ObjectView):
             threshold = LogLevelChoices.LOG_INFO
         table = NetBoxScriptLogTable(log_rows(job, threshold))
         table.configure(request)
+        # A sort stays out, since configure() would save it again on every poll.
+        poll_query = {'log_threshold': threshold}
+        for name in ('page', 'per_page'):
+            if name in request.GET:
+                poll_query[name] = request.GET[name]
         context = {
             'object': script,
             'job': job,
@@ -322,9 +329,14 @@ class NetBoxScriptResultView(generic.ObjectView):
             'poll_interval': POLL_INTERVALS.get(job.status, DEFAULT_POLL_INTERVAL),
             # Not reversed in the template, where djLint reads the url tag's kwargs as
             # repeated HTML attributes.
-            'poll_url': f'{request.path}?log_threshold={threshold}',
+            'poll_url': f'{request.path}?{urlencode(poll_query)}',
         }
-        return render(request, self.partial_template_name if request.htmx else self.template_name, context)
+        # htmx swaps a history restore into the whole page, so it gets the whole page.
+        if not request.htmx or request.htmx.history_restore_request:
+            return render(request, self.template_name, context)
+        if request.htmx.target == 'script-log':
+            return render(request, self.log_template_name, context)
+        return render(request, self.partial_template_name, context)
 
 
 def log_rows(job, threshold):

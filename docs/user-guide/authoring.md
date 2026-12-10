@@ -323,14 +323,14 @@ and cache-miss handling, including the limits of sharing values across workers.
 ## Publishing scripts from a project
 
 Projects discover Scripts through declared [Script Files](../reference/models/scriptfile.md).
-Validation imports those files and discovers the `Script` subclasses defined
-in them, in alphabetical order.
+Validation imports those files in path order and discovers the `Script`
+subclasses they publish.
 
 ```text
 my-project/
 ├── tools/
 │   ├── deploy.py      <- declared script file, its Script classes publish
-│   └── naming.py      <- helper, importable but never published
+│   └── naming.py      <- helper, importable without a declaration
 └── audit.py           <- declared script file
 ```
 
@@ -339,14 +339,35 @@ Helpers need no declaration. Import them with relative imports, such as
 serves as the Project's package initializer. See
 [Runtime and Loading](../reference/runtime.md) for import behavior.
 
-To set presentation order or publish a class from a helper module, list the
-classes in `script_order` at the top of the Script File:
+To set the default order of Scripts within a module, add `script_order` to
+the Script File after you define or import the classes it lists.
 
 ```python
-from .helpers import SharedAudit
+from netbox_scripts import Script
 
-script_order = [SharedAudit, PreviewName]
+
+class PreviewName(Script):
+    def run(self, data, commit):
+        pass
+
+
+class ApplyName(Script):
+    def run(self, data, commit):
+        pass
+
+
+script_order = [PreviewName, ApplyName]
 ```
+
+By default, the Scripts list shows the classes in `script_order` first, in
+the order given. Here, `PreviewName` appears before `ApplyName`. Unlisted
+classes follow in Python's case-sensitive order by bound name, so `Check10`
+precedes `Check2`. Retired Scripts appear last within each module.
+
+You can also list classes imported from helper modules in `script_order`, which
+publishes them. If several Script Files publish the same class, the first file
+in path order determines its position. The class appears under the module that
+defines it.
 
 Each entry must be a `Script` subclass defined in the Project and listed once.
 Classes from installed packages do not publish. `BaseScript` helpers remain

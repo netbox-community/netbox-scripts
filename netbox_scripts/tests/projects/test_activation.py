@@ -71,6 +71,7 @@ class SynchronizeScriptsTestCase(TestCase):
         self.assertEqual(row.module_path, 'deploy')
         self.assertEqual(row.class_name, 'DeployDevices')
         self.assertEqual(row.display_name, 'Deploy Devices')
+        self.assertEqual(row._position, 0)
         self.assertEqual(row.last_seen_revision, self.revision)
         self.assertTrue(row.enabled)
         self.assertFalse(row.is_retired)
@@ -108,6 +109,11 @@ class SynchronizeScriptsTestCase(TestCase):
         self.sync([record()])
         self.sync([])
         self.assertEqual(NetBoxScript.objects.get().last_seen_revision, self.revision)
+
+    def test_a_retired_row_keeps_its_last_published_position(self):
+        self.sync([record(), record(class_name='AuditDevices', position=1)])
+        self.sync([record()])
+        self.assertEqual(NetBoxScript.objects.get(class_name='AuditDevices')._position, 1)
 
     def test_a_reappearing_identity_reuses_the_same_row(self):
         self.sync([record()])
@@ -287,6 +293,25 @@ class ActivateRevisionTestCase(ActivationMixin, TestCase):
         activate_revision(self.valid_with([record(class_name='AuditDevices')], marker=2))
         self.assertTrue(NetBoxScript.objects.get(class_name='DeployDevices').is_retired)
         self.assertFalse(NetBoxScript.objects.get(class_name='AuditDevices').is_retired)
+
+    def test_retired_scripts_follow_the_current_revision(self):
+        activate_revision(self.valid_with([record(class_name='Alpha')], marker=1))
+        current = self.valid_with([record(class_name='Zulu'), record(class_name='Bravo', position=1)], marker=2)
+
+        activate_revision(current)
+
+        self.assertEqual(list(NetBoxScript.objects.values_list('class_name', flat=True)), ['Zulu', 'Bravo', 'Alpha'])
+
+    def test_reactivating_an_earlier_revision_restores_its_order(self):
+        first = self.valid_with([record(class_name='Zulu'), record(class_name='Alpha', position=1)], marker=1)
+        activate_revision(first)
+        second = self.valid_with([record(class_name='Alpha'), record(class_name='Zulu', position=1)], marker=2)
+
+        activate_revision(second)
+        self.assertEqual(list(NetBoxScript.objects.values_list('class_name', '_position')), [('Alpha', 0), ('Zulu', 1)])
+
+        activate_revision(first)
+        self.assertEqual(list(NetBoxScript.objects.values_list('class_name', '_position')), [('Zulu', 0), ('Alpha', 1)])
 
     def test_reactivating_the_active_revision_repairs_a_lost_row(self):
         # The callback runs before the already-active early return, so activation is the repair.

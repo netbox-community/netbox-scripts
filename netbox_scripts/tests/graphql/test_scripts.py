@@ -6,7 +6,7 @@ from netbox_scripts.graphql.types import NetBoxScriptType, ScriptFileType
 
 
 class NetBoxScriptGraphQLTestCase(SimpleTestCase):
-    """Pin the GraphQL contract: the revision stays absent, the rest is readable."""
+    """Verify which Script fields are exposed through GraphQL."""
 
     @staticmethod
     def _field_names():
@@ -14,6 +14,9 @@ class NetBoxScriptGraphQLTestCase(SimpleTestCase):
 
     def test_last_seen_revision_is_exposed_on_object_type(self):
         self.assertIn('last_seen_revision', self._field_names())
+
+    def test_position_not_exposed_on_object_type(self):
+        self.assertNotIn('_position', self._field_names())
 
     def test_the_administrator_and_derived_fields_are_readable(self):
         field_names = self._field_names()

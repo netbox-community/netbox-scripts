@@ -164,6 +164,7 @@ def synchronize_scripts(*, project, revision, records, using):
         values = {
             'display_name': record['display_name'],
             'description': record['description'],
+            '_position': record['position'],
             'metadata': record['metadata'],
             'is_retired': False,
             'last_seen_revision': revision,

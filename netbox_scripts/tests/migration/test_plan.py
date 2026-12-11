@@ -11,11 +11,11 @@ from django.utils import timezone
 from core.choices import JobStatusChoices, ManagedFileRootPathChoices
 from core.models import DataFile, DataSource
 from extras.models import ScriptModule
-from netbox_scripts.choices import ActivationPolicyChoices, ProjectSourceTypeChoices
+from netbox_scripts.choices import ActivationPolicyChoices, MigrationStateChoices, ProjectSourceTypeChoices
 from netbox_scripts.jobs import MigrationInventoryJob
-from netbox_scripts.migration import dialects, plan, source
+from netbox_scripts.migration import dialects, mapping, plan, source
 from netbox_scripts.migration.source import LegacyModule, LegacyScript
-from netbox_scripts.models import ScriptProject
+from netbox_scripts.models import MigrationRun, ScriptProject
 
 LEGACY_SCRIPT = b"""from extras.scripts import Script
 
@@ -685,7 +685,7 @@ class MigrationInventoryJobTestCase(TestCase):
 
 
 class ExistingProjectTestCase(TestCase):
-    """The inventory reads the Script Projects an operator already made, which staging reuses."""
+    """The inventory reports whether staging can reuse the Script Projects that already exist."""
 
     @classmethod
     def setUpClass(cls):
@@ -734,6 +734,14 @@ class ExistingProjectTestCase(TestCase):
             data_path=data_path,
             activation_policy=policy,
         )
+
+    def unrelated_upload_project(self, source_type=ProjectSourceTypeChoices.UPLOAD, **fields):
+        """Create an uploaded built-in module and a Project another user made under the key proposed for it."""
+        storages['scripts'].save('provision.py', ContentFile(NATIVE_SCRIPT))
+        ScriptModule.objects.create(file_path='provision.py')
+        proposals = plan.group(source.legacy_modules())
+        key = next(item.key for item in proposals if item.source_type == ProjectSourceTypeChoices.UPLOAD)
+        return ScriptProject.objects.create(name='Unrelated', key=key, source_type=source_type, **fields)
 
     @staticmethod
     def codes(report):
@@ -788,3 +796,63 @@ class ExistingProjectTestCase(TestCase):
 
         self.assertNotIn('project_not_manual', self.codes(report))
         self.assertNotIn('project_conflict', self.codes(report))
+
+    def test_an_unrelated_project_holding_an_upload_key_blocks(self):
+        project = self.unrelated_upload_project()
+
+        report = plan.build_report()
+
+        taken = [finding for finding in report['findings'] if finding['code'] == 'project_key_taken']
+        self.assertEqual(len(taken), 1)
+        self.assertIn(f'holds the key "{project.key}" proposed for the uploaded module', taken[0]['message'])
+        self.assertEqual(report['status'], plan.BLOCKING)
+
+    def test_an_unrelated_key_holder_is_not_asked_to_go_manual(self):
+        # A Data Source Project can hold the key too.
+        self.unrelated_upload_project(
+            source_type=ProjectSourceTypeChoices.DATA_SOURCE,
+            data_source=self.source,
+            data_path='elsewhere',
+            activation_policy=ActivationPolicyChoices.AUTOMATIC_IF_VALID,
+        )
+
+        report = plan.build_report()
+
+        self.assertIn('project_key_taken', self.codes(report))
+        self.assertNotIn('project_not_manual', self.codes(report))
+
+    def test_a_frozen_map_naming_the_key_does_not_vouch_for_its_holder(self):
+        # An older run recorded a cutover map but no Project ownership.
+        project = self.unrelated_upload_project()
+        run = MigrationRun.objects.create(
+            state=MigrationStateChoices.MIGRATED, journal={'mapping': mapping.build_map()}
+        )
+        self.assertIn(project.key, mapping.project_keys(run.journal['mapping']))
+
+        report = plan.build_report()
+
+        self.assertIn('project_key_taken', self.codes(report))
+
+    def test_a_project_recorded_for_another_module_is_reported(self):
+        project = self.unrelated_upload_project()
+        MigrationRun.objects.create(
+            state=MigrationStateChoices.MIGRATED,
+            journal={'created_upload_projects': {str(project.storage_key): ScriptModule.objects.get().pk + 1}},
+        )
+
+        report = plan.build_report()
+
+        self.assertIn('project_key_taken', self.codes(report))
+
+    def test_a_recorded_project_of_another_source_type_is_reported(self):
+        project = self.unrelated_upload_project(
+            source_type=ProjectSourceTypeChoices.DATA_SOURCE, data_source=self.source, data_path='elsewhere'
+        )
+        MigrationRun.objects.create(
+            state=MigrationStateChoices.MIGRATED,
+            journal={'created_upload_projects': {str(project.storage_key): ScriptModule.objects.get().pk}},
+        )
+
+        report = plan.build_report()
+
+        self.assertIn('project_key_taken', self.codes(report))

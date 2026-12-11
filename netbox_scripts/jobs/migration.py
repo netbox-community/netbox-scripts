@@ -117,7 +117,7 @@ class MigrationStagingJob(JobRunner):
         if run.state == MigrationStateChoices.LEGACY:
             run.advance(MigrationStateChoices.STAGING)
 
-        results = staging.stage(plan.group(modules), modules)
+        results = staging.stage(plan.group(modules), modules, run)
         self.job.data = {'projects': results}
         labels = dict(RevisionStatusChoices)
         staged = [result for result in results if not result.get('refused')]

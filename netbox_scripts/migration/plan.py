@@ -13,7 +13,7 @@ from django.utils.translation import gettext_lazy as _
 
 from ..choices import ActivationPolicyChoices, ProjectSourceTypeChoices
 from ..compat import MIGRATION_HINTS
-from ..models import ScriptProject
+from ..models import MigrationRun, ScriptProject
 from ..projects.ingestion import uploaded_source_path
 from ..utils import data_source_relative_path, source_path_to_dotted_name
 from ..validators import data_paths_overlap
@@ -26,6 +26,8 @@ __all__ = (
     'WARNING',
     'ProposedProject',
     'build_report',
+    'created_by_staging',
+    'created_upload_projects',
     'existing_project',
     'group',
 )
@@ -140,10 +142,14 @@ def _path(module):
 
 def _existing_project_findings(proposed):
     """Return a blocking finding for each proposal an existing Script Project collides with."""
+    records = created_upload_projects()
     findings = []
     for proposal in proposed:
+        upload = proposal.source_type == ProjectSourceTypeChoices.UPLOAD
         for project in _colliding_projects(proposal):
-            if project.data_path == proposal.data_path or proposal.source_type == ProjectSourceTypeChoices.UPLOAD:
+            if upload and not created_by_staging(proposal, project, records):
+                findings.append(_key_taken_finding(proposal, project))
+            elif project.data_path == proposal.data_path or upload:
                 if project.activation_policy != ActivationPolicyChoices.MANUAL:
                     findings.append(_not_manual_finding(proposal, project))
             else:
@@ -160,6 +166,21 @@ def _colliding_projects(proposal):
         data_source_id=proposal.data_source_id,
     )
     return [project for project in siblings if data_paths_overlap(project.data_path, proposal.data_path)]
+
+
+def _key_taken_finding(proposal, project):
+    """Return the finding for an unrelated Project holding an uploaded module's key."""
+    return {
+        'level': BLOCKING,
+        'code': 'project_key_taken',
+        'pk': None,
+        'path': proposal.data_path,
+        'message': _(
+            'Script Project "{name}" holds the key "{key}" proposed for the uploaded module "{module}", but '
+            'migration staging has no record of creating it for that module. Review this conflict before '
+            'staging again.'
+        ).format(name=project.name, key=proposal.key, module=proposal.name),
+    }
 
 
 def _not_manual_finding(proposal, project):
@@ -448,6 +469,23 @@ def _resolves(name):
 def _finding(level, code, module, message):
     """Return one finding, carrying the module it belongs to."""
     return {'level': level, 'code': code, 'pk': module.pk, 'path': _path(module), 'message': message}
+
+
+def created_by_staging(proposal, project, records):
+    """Whether the records show migration staging created the Project for the proposed uploaded module."""
+    return (
+        project.source_type == ProjectSourceTypeChoices.UPLOAD
+        and project.key == proposal.key
+        and records.get(str(project.storage_key)) == proposal.module_pks[0]
+    )
+
+
+def created_upload_projects():
+    """Return the module pk of every upload Project migration staging created, keyed by its storage key."""
+    records = {}
+    for created in MigrationRun.objects.values_list('journal__created_upload_projects', flat=True):
+        records.update(created or {})
+    return records
 
 
 def existing_project(project_plan):

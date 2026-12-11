@@ -4,6 +4,7 @@ from datetime import timedelta
 from pathlib import Path
 from unittest import mock
 
+from django.core.exceptions import ValidationError
 from django.core.files.base import ContentFile
 from django.core.files.storage import storages
 from django.test import TestCase, override_settings
@@ -28,6 +29,7 @@ from netbox_scripts.models import (
     ScriptProject,
     ScriptProjectRevision,
 )
+from netbox_scripts.projects import ingestion
 from netbox_scripts.tests.plugin_testing import IN_MEMORY_STORAGES, claimed_while_waiting, discard_tree
 
 LEGACY_SCRIPT = b"""from extras.scripts import Script
@@ -110,7 +112,7 @@ class LegacySourceMixin:
 
     def stage_all(self):
         modules = source.legacy_modules()
-        return staging.stage(plan.group(modules), modules)
+        return staging.stage(plan.group(modules), modules, MigrationRun.current() or MigrationRun.start())
 
     def stage_and_validate(self):
         """Stage every legacy module and drive each revision to a verdict, activating none."""
@@ -120,6 +122,12 @@ class LegacySourceMixin:
 
     def project_for(self, source_type):
         return ScriptProject.objects.get(source_type=source_type)
+
+    def unrelated_upload_project(self):
+        """Create an unrelated Project under the uploaded module's proposed key."""
+        proposals = plan.group(source.legacy_modules())
+        key = next(item.key for item in proposals if item.source_type == ProjectSourceTypeChoices.UPLOAD)
+        return ScriptProject.objects.create(name='Unrelated', key=key, source_type=ProjectSourceTypeChoices.UPLOAD)
 
 
 class ExistingProjectStagingTestCase(LegacySourceMixin, TestCase):
@@ -231,16 +239,16 @@ class ExistingProjectStagingTestCase(LegacySourceMixin, TestCase):
         self.assertEqual(job.status, JobStatusChoices.STATUS_FAILED)
         messages = ' '.join(entry['message'] for entry in job.log_entries)
         self.assertIn(f'already holds what project "{uploaded.key}"', messages)
-        self.assertFalse(MigrationRun.objects.exists())
+        self.assertEqual(MigrationRun.objects.get().state, MigrationStateChoices.LEGACY)
         stage.assert_not_called()
 
     def test_the_job_reports_a_refusal_and_still_stages_the_rest(self):
         # The Project appears after the gate passed, as a concurrent edit would, so only stage() can refuse it.
         real = staging.stage
 
-        def stage_with_conflict(proposed, modules):
+        def stage_with_conflict(proposed, modules, run):
             self.existing('automation/deploy', ActivationPolicyChoices.MANUAL)
-            return real(proposed, modules)
+            return real(proposed, modules, run)
 
         with mock.patch.object(staging, 'stage', stage_with_conflict):
             job = MigrationStagingJob.enqueue(immediate=True)
@@ -251,6 +259,55 @@ class ExistingProjectStagingTestCase(LegacySourceMixin, TestCase):
         self.assertIn('was not staged', messages)
         self.assertIn('1 refused', messages)
         self.assertTrue(ScriptProject.objects.filter(source_type=ProjectSourceTypeChoices.UPLOAD).exists())
+
+    def test_an_unrelated_project_holding_the_upload_key_blocks_the_whole_pass(self):
+        project = self.unrelated_upload_project()
+
+        self.assert_staging_blocked(project, 'but migration staging has no record of creating it for that module')
+
+    def test_an_unrelated_project_appearing_after_the_gate_is_refused(self):
+        real = staging.stage
+
+        def stage_beside_an_unrelated_project(proposed, modules, run):
+            self.unrelated_upload_project()
+            return real(proposed, modules, run)
+
+        with mock.patch.object(staging, 'stage', stage_beside_an_unrelated_project):
+            job = MigrationStagingJob.enqueue(immediate=True)
+
+        job.refresh_from_db()
+        self.assertEqual(job.status, JobStatusChoices.STATUS_COMPLETED)
+        messages = ' '.join(entry['message'] for entry in job.log_entries)
+        self.assertIn('holds this key, but migration staging has no record of creating it', messages)
+        self.assertIn('1 refused', messages)
+        self.assertFalse(ScriptProjectRevision.objects.filter(project__name='Unrelated').exists())
+
+    def test_a_later_migration_reuses_the_upload_project_an_earlier_one_created(self):
+        # Cleanup retains a module whose history no Script can own, and later inventories propose it again.
+        self.stage_all()
+        uploaded = self.project_for(ProjectSourceTypeChoices.UPLOAD)
+        MigrationRun.objects.update(state=MigrationStateChoices.MIGRATED)
+        MigrationRun.objects.create(state=MigrationStateChoices.MIGRATED)
+
+        job = MigrationStagingJob.enqueue(immediate=True)
+
+        job.refresh_from_db()
+        self.assertEqual(job.status, JobStatusChoices.STATUS_COMPLETED)
+        result = next(item for item in job.data['projects'] if item['key'] == uploaded.key)
+        self.assertEqual((result['created'], result.get('refused')), (False, None))
+
+    def test_a_project_recreated_under_a_staged_key_blocks_the_whole_pass(self):
+        self.stage_all()
+        self.project_for(ProjectSourceTypeChoices.UPLOAD).delete()
+        project = self.unrelated_upload_project()
+
+        job = MigrationStagingJob.enqueue(immediate=True)
+
+        job.refresh_from_db()
+        self.assertEqual(job.status, JobStatusChoices.STATUS_FAILED)
+        messages = ' '.join(entry['message'] for entry in job.log_entries)
+        self.assertIn('but migration staging has no record of creating it for that module', messages)
+        self.assertFalse(project.revisions.exists())
 
 
 class StageTestCase(LegacySourceMixin, TestCase):
@@ -474,6 +531,34 @@ class StageTestCase(LegacySourceMixin, TestCase):
         self.assertEqual(job.status, JobStatusChoices.STATUS_FAILED)
         self.assertFalse(ScriptProject.objects.exists())
         self.assertIn('cutover', ' '.join(entry['message'] for entry in job.log_entries))
+
+    def test_a_project_whose_record_fails_is_not_kept(self):
+        with (
+            mock.patch.object(MigrationRun, 'record_mapping', side_effect=RuntimeError('stopped')),
+            self.assertRaises(RuntimeError),
+        ):
+            self.stage_all()
+
+        self.assertFalse(ScriptProject.objects.filter(source_type=ProjectSourceTypeChoices.UPLOAD).exists())
+
+    def test_only_an_uploaded_modules_project_is_recorded(self):
+        self.stage_all()
+
+        uploaded = self.project_for(ProjectSourceTypeChoices.UPLOAD)
+        self.assertEqual(
+            MigrationRun.objects.get().journal['created_upload_projects'], {str(uploaded.storage_key): self.uploaded.pk}
+        )
+
+    def test_a_project_whose_content_failed_to_stage_is_reused_by_the_next_pass(self):
+        with mock.patch.object(ingestion, 'ingest_upload', side_effect=ValidationError('stopped')):
+            refused = next(item for item in self.stage_all() if item.get('refused'))
+        uploaded = self.project_for(ProjectSourceTypeChoices.UPLOAD)
+
+        result = next(item for item in self.stage_all() if item['key'] == uploaded.key)
+
+        self.assertEqual(refused['key'], uploaded.key)
+        self.assertEqual((result['created'], result.get('refused')), (False, None))
+        self.assertEqual(ScriptProjectRevision.objects.get(pk=result['revision_pk']).project_id, uploaded.pk)
 
 
 class HelperOnlyModuleTestCase(LegacySourceMixin, TestCase):

@@ -86,7 +86,8 @@ After importing a Script File, discovery selects its classes:
   their bound name.
 - `script_order` sets presentation order and can include Script classes from
   other modules in the same revision. Each entry must be a `Script` subclass
-  defined in that revision and appear only once.
+  defined in that revision and appear only once. Discovery reads it from the
+  module's own namespace, so a module-level `__getattr__()` cannot supply it.
 - Classes from installed packages are not published. Shared classes that
   extend `BaseScript` without also extending `Script` stay unpublished.
 - A class is published once, even when bound to several names.
@@ -196,8 +197,8 @@ variable in a fieldset or an overlong display name makes the revision invalid.
 The results are recorded on the revision as its
 [published Scripts](models/scriptprojectrevision.md).
 
-Validation also runs Project code after import, when discovery reads a module,
-for example through a module-level `__getattr__()`, and when validation reads a
+Validation also runs Project code after import, when discovery iterates a
+module's `script_order` and inspects its classes, and when validation reads a
 Script's variables and attributes, such as its description. An exception such
 as `RuntimeError` or `SystemExit` raised there makes the revision invalid. The
 validation error and the Script File then show a fixed message, and the server

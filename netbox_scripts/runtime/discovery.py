@@ -90,7 +90,7 @@ def zero_publication_reason(module):
 
 def _order_entries(module, revision_prefix):
     """Yield the validated script_order entries of one module, in listed order."""
-    order = getattr(module, 'script_order', ())
+    order = vars(module).get('script_order', ())
     if not isinstance(order, (list, tuple)):
         raise DiscoveryError(_('script_order must be a list or tuple of script classes.'), code='invalid_script_order')
     seen = set()

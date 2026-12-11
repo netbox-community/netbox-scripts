@@ -154,6 +154,26 @@ class DiscoverScriptsTestCase(TestCase):
             discover(module)
         self.assertEqual(caught.exception.code, 'invalid_script_order')
 
+    def test_absent_script_order_does_not_call_module_getattr(self):
+        module = make_module(
+            f'{PREFIX}.deploy',
+            'class Beta(Script):\n    pass\n\nclass Alpha(Script):\n    pass\n\nlooked_up = []\n\n'
+            'def __getattr__(name):\n    looked_up.append(name)\n    raise AttributeError(name)\n',
+            Script=Script,
+        )
+        self.assertEqual([item.name for item in discover(module)], ['Alpha', 'Beta'])
+        self.assertEqual(module.looked_up, [])
+
+    def test_explicit_script_order_with_module_getattr(self):
+        module = make_module(
+            f'{PREFIX}.deploy',
+            'class Alpha(Script):\n    pass\n\nclass Beta(Script):\n    pass\n\nscript_order = [Beta, Alpha]\n\n'
+            'looked_up = []\n\ndef __getattr__(name):\n    looked_up.append(name)\n    raise AttributeError(name)\n',
+            Script=Script,
+        )
+        self.assertEqual([item.name for item in discover(module)], ['Beta', 'Alpha'])
+        self.assertEqual(module.looked_up, [])
+
     def test_two_classes_sharing_one_identity_are_refused(self):
         module = make_module(
             f'{PREFIX}.deploy',

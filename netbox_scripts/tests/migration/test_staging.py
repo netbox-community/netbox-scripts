@@ -28,7 +28,7 @@ from netbox_scripts.models import (
     ScriptProject,
     ScriptProjectRevision,
 )
-from netbox_scripts.tests.plugin_testing import IN_MEMORY_STORAGES, discard_tree
+from netbox_scripts.tests.plugin_testing import IN_MEMORY_STORAGES, claimed_while_waiting, discard_tree
 
 LEGACY_SCRIPT = b"""from extras.scripts import Script
 
@@ -157,6 +157,15 @@ class ExistingProjectStagingTestCase(LegacySourceMixin, TestCase):
         refused = [result for result in results if result.get('refused')]
         self.assertEqual(len(refused), 1)
         self.assertIn('overlaps', refused[0]['refused'])
+        self.assertTrue(ScriptProject.objects.filter(source_type=ProjectSourceTypeChoices.UPLOAD).exists())
+
+    def test_a_path_claimed_while_staging_waited_is_reported_not_raised(self):
+        with claimed_while_waiting(self.data_source, 'automation/deploy', name='Concurrent Claim'):
+            results = self.stage_all()
+
+        refused = [result for result in results if result.get('refused')]
+        self.assertEqual(len(refused), 1)
+        self.assertIn('Concurrent Claim', refused[0]['refused'])
         self.assertTrue(ScriptProject.objects.filter(source_type=ProjectSourceTypeChoices.UPLOAD).exists())
 
     def test_a_reused_project_on_an_automatic_policy_is_refused_before_it_activates(self):

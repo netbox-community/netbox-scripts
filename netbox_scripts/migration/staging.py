@@ -4,6 +4,8 @@ from django.core.exceptions import SuspiciousOperation, ValidationError
 from django.db import router, transaction
 from django.utils.translation import gettext_lazy as _
 
+from utilities.exceptions import AbortRequest
+
 from ..choices import ActivationPolicyChoices, ProjectSourceTypeChoices
 from ..models import ScriptProject
 from ..projects import ingestion
@@ -32,9 +34,10 @@ def stage(proposed, modules):
             members = [by_pk[pk] for pk in project_plan.module_pks]
             _declare(project, members)
             staged = _stage_content(project, members)
-        except ValidationError as error:
+        except (AbortRequest, ValidationError) as error:
             # One Project the model refuses must not cost an operator the rest of the pass.
-            results.append({'key': project_plan.key, 'created': False, 'refused': error.messages[0]})
+            refusal = error.messages[0] if isinstance(error, ValidationError) else error.message
+            results.append({'key': project_plan.key, 'created': False, 'refused': refusal})
             continue
         results.append(
             {

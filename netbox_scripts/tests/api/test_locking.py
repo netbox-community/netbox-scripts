@@ -22,14 +22,20 @@ from django.test import Client, TransactionTestCase, override_settings
 from django.urls import reverse
 from rest_framework.test import APIClient
 
+from core.models import DataSource
 from netbox.choices import CSVDelimiterChoices, ImportFormatChoices
-from netbox_scripts.choices import RevisionStatusChoices
+from netbox_scripts.choices import ProjectSourceTypeChoices, RevisionStatusChoices
 from netbox_scripts.jobs import ProjectStorageCleanupJob
 from netbox_scripts.models import ScriptFile, ScriptProject, ScriptProjectRevision
 from netbox_scripts.projects.activation import activate_revision
 from netbox_scripts.storage import service
 from netbox_scripts.storage.locks import advisory_key, project_lock
-from netbox_scripts.tests.plugin_testing import IN_MEMORY_STORAGES, ObjectPermissionTestMixin, SecondSession
+from netbox_scripts.tests.plugin_testing import (
+    IN_MEMORY_STORAGES,
+    ObjectPermissionTestMixin,
+    SecondSession,
+    created_in_another_session,
+)
 from netbox_scripts.tests.projects.test_activation import record
 from users.constants import TOKEN_PREFIX
 from users.models import Token, User
@@ -466,3 +472,100 @@ class WriteLockOrderTestCase(ObjectPermissionTestMixin, TransactionTestCase):
                     self.assertEqual(response.status_code, 404)
                     acquire.assert_not_called()
                     self.assert_locks_released((self.project,))
+
+    def test_bulk_creates_claiming_two_data_sources_in_opposite_orders_both_commit(self):
+        self.grant(ScriptProject, 'add')
+        first = DataSource.objects.create(name='First Source', type='local', source_url='file:///tmp/first/')
+        second = DataSource.objects.create(name='Second Source', type='local', source_url='file:///tmp/second/')
+        held = (
+            ScriptProject(
+                name='First Automation',
+                key='first-automation',
+                source_type=ProjectSourceTypeChoices.DATA_SOURCE,
+                data_source=first,
+                data_path='automation',
+            ),
+            ScriptProject(
+                name='Second Automation',
+                key='second-automation',
+                source_type=ProjectSourceTypeChoices.DATA_SOURCE,
+                data_source=second,
+                data_path='automation',
+            ),
+        )
+        batch = [
+            {
+                'name': 'Second Tools',
+                'key': 'second-tools',
+                'source_type': ProjectSourceTypeChoices.DATA_SOURCE,
+                'data_source': second.pk,
+                'data_path': 'tools',
+            },
+            {
+                'name': 'First Tools',
+                'key': 'first-tools',
+                'source_type': ProjectSourceTypeChoices.DATA_SOURCE,
+                'data_source': first.pk,
+                'data_path': 'tools',
+            },
+        ]
+
+        with created_in_another_session(*held) as blocked:
+            response = self.client.post(self.url(self.project, bulk=True), batch, format='json', **self.header)
+
+        self.assertEqual(response.status_code, 201)
+        self.assertTrue(blocked.is_set())
+        self.assertEqual(
+            set(
+                ScriptProject.objects.filter(data_source__in=(first, second)).values_list(
+                    'data_source__name', 'data_path'
+                )
+            ),
+            {
+                ('First Source', 'automation'),
+                ('First Source', 'tools'),
+                ('Second Source', 'automation'),
+                ('Second Source', 'tools'),
+            },
+        )
+
+    def test_bulk_creates_sharing_a_project_key_end_without_a_deadlock(self):
+        self.grant(ScriptProject, 'add')
+        first = DataSource.objects.create(name='First Source', type='local', source_url='file:///tmp/first/')
+        second = DataSource.objects.create(name='Second Source', type='local', source_url='file:///tmp/second/')
+        held = (
+            ScriptProject(name='Held Upload', key='shared-key'),
+            ScriptProject(
+                name='Held Claim',
+                key='held-claim',
+                source_type=ProjectSourceTypeChoices.DATA_SOURCE,
+                data_source=first,
+                data_path='automation',
+            ),
+        )
+        batch = [
+            {
+                'name': 'Requested Claim',
+                'key': 'requested-claim',
+                'source_type': ProjectSourceTypeChoices.DATA_SOURCE,
+                'data_source': second.pk,
+                'data_path': 'automation',
+            },
+            {'name': 'Requested Upload', 'key': 'shared-key', 'source_type': ProjectSourceTypeChoices.UPLOAD},
+        ]
+
+        with created_in_another_session(*held) as blocked:
+            response = self.client.post(self.url(self.project, bulk=True), batch, format='json', **self.header)
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual([error['index'] for error in response.data['errors']], [1])
+        self.assertIn('key', response.data['errors'][0]['errors'])
+        self.assertTrue(blocked.is_set())
+        self.assertEqual(
+            set(
+                ScriptProject.objects.filter(key__in=('shared-key', 'held-claim', 'requested-claim')).values_list(
+                    'name', flat=True
+                )
+            ),
+            {'Held Upload', 'Held Claim'},
+        )

@@ -42,10 +42,10 @@ __all__ = (
 )
 
 # The first of the two integers every project lock is taken on, arbitrary and recognisable in
-# query logs. models/migration.py derives the next namespace up from it. Core registers its own
-# keys in ADVISORY_LOCK_KEYS (netbox/constants.py) and hashes per-tree ones in utilities/ltree.py,
-# and none of them is 770100 or 770101. The separation is numeric and not by arity: extras/jobs.py
-# already takes custom-field-data as the two-integer pair (115100, pk).
+# query logs. models/migration.py and models/projects.py derive the next two namespaces up from it.
+# Core registers its own keys in ADVISORY_LOCK_KEYS (netbox/constants.py) and hashes per-tree ones
+# in utilities/ltree.py, and none of them is 770100, 770101 or 770102. The separation is numeric and
+# not by arity: extras/jobs.py already takes custom-field-data as the two-integer pair (115100, pk).
 ADVISORY_LOCK_NAMESPACE = 770100
 
 

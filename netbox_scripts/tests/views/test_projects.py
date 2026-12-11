@@ -25,7 +25,12 @@ from netbox_scripts.models import (
 from netbox_scripts.projects import activation
 from netbox_scripts.storage import config, service
 from netbox_scripts.storage.locks import advisory_key, project_lock, project_write_lock
-from netbox_scripts.tests.plugin_testing import DisabledButtonTestMixin, ObjectPermissionTestMixin, PluginTestCases
+from netbox_scripts.tests.plugin_testing import (
+    DisabledButtonTestMixin,
+    ObjectPermissionTestMixin,
+    PluginTestCases,
+    claimed_while_waiting,
+)
 from netbox_scripts.ui import ScriptProjectPanel, ScriptProjectSourcePanel, ScriptProjectStatePanel
 from netbox_scripts.views import ScriptProjectRepairView
 from users.models import ObjectPermission
@@ -146,6 +151,25 @@ class ScriptProjectTestCase(PluginTestCases.PrimaryObjectViewTestCase):
         objects = [event['object'] for call in flush.call_args_list for event in call.args[0]]
         self.assertIn(project, objects)
         self.assertEqual([pickle.loads(pickle.dumps(obj)) for obj in objects], objects)
+
+    def test_a_path_claimed_while_an_add_waited_is_refused_on_the_form(self):
+        self.add_permissions('netbox_scripts.add_scriptproject', 'core.view_datasource')
+        source = DataSource.objects.create(name='Claimed Repo', type='local', source_url='file:///tmp/claimed/')
+        data = {
+            'name': 'Netbox Scripts',
+            'key': 'netbox-scripts',
+            'source_type': ProjectSourceTypeChoices.DATA_SOURCE,
+            'data_source': source.pk,
+            'data_path': 'automation/netbox',
+            'activation_policy': ActivationPolicyChoices.MANUAL,
+            'enabled': True,
+        }
+
+        with claimed_while_waiting(source, 'automation', name='Concurrent Claim'):
+            response = self.client.post(self._get_url('add'), post_data(data))
+
+        self.assertContains(response, 'Concurrent Claim')
+        self.assertFalse(ScriptProject.objects.filter(key='netbox-scripts').exists())
 
     @override_settings(EXEMPT_VIEW_PERMISSIONS=['*'], EXEMPT_EXCLUDE_MODELS=[])
     def test_a_bulk_edit_keeps_changes_made_while_it_waits_for_a_lock(self):

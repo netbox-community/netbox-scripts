@@ -1,12 +1,10 @@
-import threading
 import uuid
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import timedelta
 from unittest import mock
 
 from django.core.exceptions import ValidationError
-from django.db import DEFAULT_DB_ALIAS, IntegrityError, connection, connections, transaction
+from django.db import DEFAULT_DB_ALIAS, IntegrityError, connections, transaction
 from django.db.models.deletion import Collector
 from django.db.utils import ConnectionDoesNotExist
 from django.test import TestCase, TransactionTestCase
@@ -23,6 +21,7 @@ from netbox_scripts.projects.permissions import AUTHORIZED_SOURCE_MOVES
 from netbox_scripts.storage import locks
 from netbox_scripts.storage.manifest import compute_digest
 from netbox_scripts.storage.script_files import EMPTY_SNAPSHOT_DIGEST
+from netbox_scripts.tests.plugin_testing import created_in_another_session
 from utilities.exceptions import AbortRequest
 
 DIGEST_A = 'a' * 64
@@ -33,15 +32,19 @@ MANIFEST_A = [{'path': 'hello.py', 'size': 3, 'sha256': 'c' * 64}]
 class ScriptProjectTestCase(TestCase):
     @staticmethod
     def unvalidated_project(data_source, data_path):
-        """Create a Data Source Project through objects.create(), which skips clean()."""
+        """Create a Data Source Project through bulk_create(), which skips clean() and save()."""
         key = f'unvalidated-{uuid.uuid4().hex[:8]}'
-        return ScriptProject.objects.create(
-            name=key,
-            key=key,
-            source_type=ProjectSourceTypeChoices.DATA_SOURCE,
-            data_source=data_source,
-            data_path=data_path,
-        )
+        return ScriptProject.objects.bulk_create(
+            [
+                ScriptProject(
+                    name=key,
+                    key=key,
+                    source_type=ProjectSourceTypeChoices.DATA_SOURCE,
+                    data_source=data_source,
+                    data_path=data_path,
+                )
+            ]
+        )[0]
 
     def test_create_scriptproject(self):
         instance = ScriptProject.objects.create(
@@ -193,7 +196,7 @@ class ScriptProjectTestCase(TestCase):
             second.full_clean()
         self.assertIn('First Root', str(cm.exception.message_dict['data_path']))
         with self.assertRaisesMessage(IntegrityError, 'unique_data_source_path'), transaction.atomic():
-            second.save()
+            ScriptProject.objects.bulk_create([second])
 
     def test_key_and_source_type_immutable(self):
         instance = ScriptProject.objects.create(name='Sample Project 11', key='sample-project-11')
@@ -267,12 +270,16 @@ class ScriptProjectTestCase(TestCase):
             data_path='automation/netbox',
         )
         with self.assertRaises(IntegrityError), transaction.atomic():
-            ScriptProject.objects.create(
-                name='Automation Netbox Again',
-                key='automation-netbox-again',
-                source_type=ProjectSourceTypeChoices.DATA_SOURCE,
-                data_source=data_source,
-                data_path='automation/netbox',
+            ScriptProject.objects.bulk_create(
+                [
+                    ScriptProject(
+                        name='Automation Netbox Again',
+                        key='automation-netbox-again',
+                        source_type=ProjectSourceTypeChoices.DATA_SOURCE,
+                        data_source=data_source,
+                        data_path='automation/netbox',
+                    )
+                ]
             )
 
     def test_data_path_rejects_ancestor_overlap_on_same_data_source(self):
@@ -338,6 +345,7 @@ class ScriptProjectTestCase(TestCase):
             data_path='automation/netbox-old',
         )
         sibling.full_clean()
+        sibling.save()
 
     def test_data_path_allows_identical_path_on_different_data_source(self):
         data_source_one = DataSource.objects.create(
@@ -690,6 +698,182 @@ class ScriptProjectTestCase(TestCase):
 
         project.refresh_from_db()
         self.assertEqual(project.active_revision_id, revision.pk)
+
+    def test_a_path_moved_into_another_project_is_refused_at_save(self):
+        data_source = DataSource.objects.create(
+            name='Moved Path Source', type='local', source_url='file:///tmp/moved-path/'
+        )
+        ScriptProject.objects.create(
+            name='Automation Tree',
+            key='automation-tree',
+            source_type=ProjectSourceTypeChoices.DATA_SOURCE,
+            data_source=data_source,
+            data_path='automation',
+        )
+        tools = ScriptProject.objects.create(
+            name='Tools',
+            key='tools',
+            source_type=ProjectSourceTypeChoices.DATA_SOURCE,
+            data_source=data_source,
+            data_path='tools',
+        )
+
+        tools.data_path = 'automation/netbox'
+        with self.assertRaisesMessage(AbortRequest, 'project "Automation Tree" (automation)'):
+            tools.save()
+
+        tools.refresh_from_db()
+        self.assertEqual(tools.data_path, 'tools')
+
+    def test_a_source_moved_under_another_project_is_refused_at_save(self):
+        target = DataSource.objects.create(name='Target Source', type='local', source_url='file:///tmp/target/')
+        origin = DataSource.objects.create(name='Origin Source', type='local', source_url='file:///tmp/origin/')
+        ScriptProject.objects.create(
+            name='Automation Tree',
+            key='automation-tree',
+            source_type=ProjectSourceTypeChoices.DATA_SOURCE,
+            data_source=target,
+            data_path='automation',
+        )
+        moved = ScriptProject.objects.create(
+            name='Netbox Scripts',
+            key='netbox-scripts',
+            source_type=ProjectSourceTypeChoices.DATA_SOURCE,
+            data_source=origin,
+            data_path='automation/netbox',
+        )
+
+        moved.data_source = target
+        with self.assertRaisesMessage(AbortRequest, 'project "Automation Tree" (automation)'):
+            moved.save()
+
+        moved.refresh_from_db()
+        self.assertEqual(moved.data_source_id, origin.pk)
+
+    def test_a_path_outside_update_fields_is_not_claimed(self):
+        data_source = DataSource.objects.create(
+            name='Unclaimed Path Source', type='local', source_url='file:///tmp/unclaimed-path/'
+        )
+        ScriptProject.objects.create(
+            name='Automation Tree',
+            key='automation-tree',
+            source_type=ProjectSourceTypeChoices.DATA_SOURCE,
+            data_source=data_source,
+            data_path='automation',
+        )
+        tools = ScriptProject.objects.create(
+            name='Tools',
+            key='tools',
+            source_type=ProjectSourceTypeChoices.DATA_SOURCE,
+            data_source=data_source,
+            data_path='tools',
+        )
+
+        tools.data_path = 'automation/netbox'
+        tools.description = 'Edited beside a path it does not write.'
+        with mock.patch.object(
+            project_models, 'project_allocation_lock', wraps=project_models.project_allocation_lock
+        ) as lock:
+            tools.save(update_fields=('description',))
+
+        lock.assert_not_called()
+        tools.refresh_from_db()
+        self.assertEqual(tools.description, 'Edited beside a path it does not write.')
+        self.assertEqual(tools.data_path, 'tools')
+
+    def test_a_partial_path_save_is_checked_against_the_source_the_row_keeps(self):
+        target = DataSource.objects.create(name='Target Source', type='local', source_url='file:///tmp/target/')
+        origin = DataSource.objects.create(name='Origin Source', type='local', source_url='file:///tmp/origin/')
+        ScriptProject.objects.create(
+            name='Automation Tree',
+            key='automation-tree',
+            source_type=ProjectSourceTypeChoices.DATA_SOURCE,
+            data_source=target,
+            data_path='automation',
+        )
+        stale = ScriptProject.objects.create(
+            name='Netbox Scripts',
+            key='netbox-scripts',
+            source_type=ProjectSourceTypeChoices.DATA_SOURCE,
+            data_source=origin,
+            data_path='tools',
+        )
+        # Another writer moves the row after this instance was read.
+        ScriptProject.objects.filter(pk=stale.pk).update(data_source=target)
+
+        stale.data_path = 'automation/netbox'
+        with self.assertRaisesMessage(AbortRequest, 'project "Automation Tree" (automation)'):
+            stale.save(update_fields=('data_path',))
+
+        self.assertEqual(ScriptProject.objects.get(pk=stale.pk).data_path, 'tools')
+
+    def test_a_partial_path_save_is_checked_when_the_instance_has_no_source(self):
+        data_source = DataSource.objects.create(name='Kept Source', type='local', source_url='file:///tmp/kept/')
+        ScriptProject.objects.create(
+            name='Automation Tree',
+            key='automation-tree',
+            source_type=ProjectSourceTypeChoices.DATA_SOURCE,
+            data_source=data_source,
+            data_path='automation',
+        )
+        stale = ScriptProject.objects.create(
+            name='Tools',
+            key='tools',
+            source_type=ProjectSourceTypeChoices.DATA_SOURCE,
+            data_source=data_source,
+            data_path='tools',
+        )
+
+        stale.data_source = None
+        stale.data_path = 'automation/netbox'
+        with self.assertRaisesMessage(AbortRequest, 'project "Automation Tree" (automation)'):
+            stale.save(update_fields=('data_path',))
+
+        self.assertEqual(ScriptProject.objects.get(pk=stale.pk).data_path, 'tools')
+
+    def test_a_save_that_moves_no_path_takes_no_allocation_lock(self):
+        data_source = DataSource.objects.create(name='Still Source', type='local', source_url='file:///tmp/still/')
+        project = ScriptProject.objects.create(
+            name='Netbox Scripts',
+            key='netbox-scripts',
+            source_type=ProjectSourceTypeChoices.DATA_SOURCE,
+            data_source=data_source,
+            data_path='automation/netbox',
+        )
+
+        project.description = 'Edited without moving.'
+        with mock.patch.object(
+            project_models, 'project_allocation_lock', wraps=project_models.project_allocation_lock
+        ) as lock:
+            project.save()
+
+        lock.assert_not_called()
+
+    def test_a_deleted_project_saved_again_claims_its_path(self):
+        data_source = DataSource.objects.create(
+            name='Deleted Path Source', type='local', source_url='file:///tmp/deleted-path/'
+        )
+        stale = ScriptProject.objects.create(
+            name='Netbox Scripts',
+            key='netbox-scripts',
+            source_type=ProjectSourceTypeChoices.DATA_SOURCE,
+            data_source=data_source,
+            data_path='automation/netbox',
+        )
+        # Deleted while an edit of it waited, so the edit's full save inserts the row again.
+        ScriptProject.objects.filter(pk=stale.pk).delete()
+        ScriptProject.objects.create(
+            name='Automation Tree',
+            key='automation-tree',
+            source_type=ProjectSourceTypeChoices.DATA_SOURCE,
+            data_source=data_source,
+            data_path='automation',
+        )
+
+        with self.assertRaisesMessage(AbortRequest, 'project "Automation Tree" (automation)'):
+            stale.save()
+
+        self.assertFalse(ScriptProject.objects.filter(pk=stale.pk).exists())
 
 
 class ScriptProjectRevisionTestCase(TestCase):
@@ -1237,46 +1421,105 @@ class ScriptProjectConcurrentWriteTestCase(TransactionTestCase):
             data_source=data_source,
             data_path='scripts',
         )
-        inserted = threading.Event()
-        blocked = threading.Event()
-        released = threading.Event()
-        with connection.cursor() as cursor:
-            cursor.execute('SELECT pg_backend_pid()')
-            pid = cursor.fetchone()[0]
 
-        def insert_the_root():
-            try:
-                with transaction.atomic():
-                    root.full_clean()
-                    root.save()
-                    inserted.set()
-                    # Holds the commit until the other session waits on it, so the order is fixed.
-                    for _poll in range(200):
-                        with connection.cursor() as cursor:
-                            cursor.execute('SELECT 1 FROM pg_locks WHERE pid = %s AND NOT granted', [pid])
-                            if cursor.fetchone():
-                                blocked.set()
-                                break
-                        if released.wait(0.05):
-                            break
-            finally:
-                connection.close()
-
-        with ThreadPoolExecutor(max_workers=1) as executor:
-            committed = executor.submit(insert_the_root)
-            self.assertTrue(inserted.wait(10))
+        with created_in_another_session(root) as blocked:
             # Passes, because validation cannot see the uncommitted root.
             directory.full_clean()
-            try:
-                with self.assertRaisesMessage(IntegrityError, 'exclude_root_beside_directory'), transaction.atomic():
-                    with connection.cursor() as cursor:
-                        cursor.execute("SET LOCAL lock_timeout = '10s'")
-                    directory.save()
-            finally:
-                released.set()
-            committed.result(timeout=10)
+            with self.assertRaisesMessage(AbortRequest, 'project "Race Root" (the data source root)'):
+                directory.save()
 
         self.assertTrue(blocked.is_set())
         self.assertEqual(
             list(ScriptProject.objects.filter(data_source=data_source).values_list('data_path', flat=True)), ['']
+        )
+
+    def test_the_database_refuses_a_concurrent_directory_insert_once_the_root_commits(self):
+        data_source = DataSource.objects.create(
+            name='Insert Race Source', type='local', source_url='file:///tmp/insert-race/'
+        )
+        root = ScriptProject(
+            name='Race Root',
+            key='race-root',
+            source_type=ProjectSourceTypeChoices.DATA_SOURCE,
+            data_source=data_source,
+            data_path='',
+        )
+        directory = ScriptProject(
+            name='Race Directory',
+            key='race-directory',
+            source_type=ProjectSourceTypeChoices.DATA_SOURCE,
+            data_source=data_source,
+            data_path='scripts',
+        )
+
+        # bulk_create() skips save(), so only the exclusion constraint refuses the directory.
+        with (
+            created_in_another_session(root) as blocked,
+            self.assertRaisesMessage(IntegrityError, 'exclude_root_beside_directory'),
+            transaction.atomic(),
+        ):
+            ScriptProject.objects.bulk_create([directory])
+
+        self.assertTrue(blocked.is_set())
+        self.assertEqual(
+            list(ScriptProject.objects.filter(data_source=data_source).values_list('data_path', flat=True)), ['']
+        )
+
+    def test_a_concurrent_path_move_fails_once_a_create_commits(self):
+        data_source = DataSource.objects.create(
+            name='Move Race Source', type='local', source_url='file:///tmp/move-race/'
+        )
+        tools = ScriptProject.objects.create(
+            name='Tools',
+            key='tools',
+            source_type=ProjectSourceTypeChoices.DATA_SOURCE,
+            data_source=data_source,
+            data_path='tools',
+        )
+        directory = ScriptProject(
+            name='Automation',
+            key='automation',
+            source_type=ProjectSourceTypeChoices.DATA_SOURCE,
+            data_source=data_source,
+            data_path='automation',
+        )
+
+        tools.data_path = 'automation/netbox'
+        with created_in_another_session(directory) as blocked:
+            tools.full_clean()
+            with self.assertRaisesMessage(AbortRequest, 'project "Automation" (automation)'):
+                tools.save()
+
+        self.assertTrue(blocked.is_set())
+        tools.refresh_from_db()
+        self.assertEqual(tools.data_path, 'tools')
+
+    def test_a_concurrent_subdirectory_create_fails_once_its_directory_commits(self):
+        data_source = DataSource.objects.create(
+            name='Nested Race Source', type='local', source_url='file:///tmp/nested-race/'
+        )
+        directory = ScriptProject(
+            name='Automation',
+            key='automation',
+            source_type=ProjectSourceTypeChoices.DATA_SOURCE,
+            data_source=data_source,
+            data_path='automation',
+        )
+        subdirectory = ScriptProject(
+            name='Automation Netbox',
+            key='automation-netbox',
+            source_type=ProjectSourceTypeChoices.DATA_SOURCE,
+            data_source=data_source,
+            data_path='automation/netbox',
+        )
+
+        with created_in_another_session(directory) as blocked:
+            subdirectory.full_clean()
+            with self.assertRaisesMessage(AbortRequest, 'project "Automation" (automation)'):
+                subdirectory.save()
+
+        self.assertTrue(blocked.is_set())
+        self.assertEqual(
+            list(ScriptProject.objects.filter(data_source=data_source).values_list('data_path', flat=True)),
+            ['automation'],
         )

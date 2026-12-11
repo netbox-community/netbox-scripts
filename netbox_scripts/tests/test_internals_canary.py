@@ -86,3 +86,10 @@ class InternalsCanaryTestCase(SimpleTestCase):
         self.assertEqual(len(failures), 1)
         self.assertIn("'new-core-lock'", failures[0])
         self.assertIn('MIGRATION_LOCK_NAMESPACE', failures[0])
+
+    def test_a_core_key_on_the_allocation_namespace_is_reported(self):
+        with mock.patch.dict('netbox.constants.ADVISORY_LOCK_KEYS', {'new-core-lock': 770102}):
+            failures = self.canary.check_lock_keys()
+        self.assertEqual(len(failures), 1)
+        self.assertIn("'new-core-lock'", failures[0])
+        self.assertIn('ALLOCATION_LOCK_NAMESPACE', failures[0])

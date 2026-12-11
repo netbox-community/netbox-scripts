@@ -27,6 +27,7 @@ from netbox_scripts.storage.paths import revision_prefix
 from netbox_scripts.tests.plugin_testing import (
     IN_MEMORY_STORAGES,
     PluginAPIViewTestCases,
+    claimed_while_waiting,
     discard_tree,
 )
 from netbox_scripts.tests.projects.test_activation import record
@@ -325,6 +326,61 @@ class ScriptProjectAPIViewTestCase(PluginAPIViewTestCases.APIViewTestCase):
 
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         self.assertEqual(ScriptProject.objects.get(key='whole-repo').data_path, '')
+
+    def test_a_path_claimed_while_a_create_waited_is_refused(self):
+        self.add_permissions('netbox_scripts.view_scriptproject', 'netbox_scripts.add_scriptproject')
+        source = DataSource.objects.create(name='Claimed Repo', type='local', source_url='file:///tmp/claimed/')
+
+        with claimed_while_waiting(source, 'automation', name='Concurrent Claim'):
+            response = self.client.post(
+                self._get_list_url(),
+                {
+                    'name': 'Netbox Scripts',
+                    'key': 'netbox-scripts',
+                    'source_type': ProjectSourceTypeChoices.DATA_SOURCE,
+                    'data_source': source.pk,
+                    'data_path': 'automation/netbox',
+                },
+                format='json',
+                **self.header,
+            )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('Concurrent Claim', str(response.data['detail']))
+        self.assertFalse(ScriptProject.objects.filter(key='netbox-scripts').exists())
+
+    def test_a_bulk_create_refused_at_save_writes_none_of_its_projects(self):
+        self.add_permissions('netbox_scripts.view_scriptproject', 'netbox_scripts.add_scriptproject')
+        first = DataSource.objects.create(name='First Repo', type='local', source_url='file:///tmp/first-repo/')
+        claimed = DataSource.objects.create(name='Claimed Repo', type='local', source_url='file:///tmp/claimed/')
+
+        with claimed_while_waiting(claimed, 'automation', name='Concurrent Claim'):
+            response = self.client.post(
+                self._get_list_url(),
+                [
+                    {
+                        'name': 'First Scripts',
+                        'key': 'first-scripts',
+                        'source_type': ProjectSourceTypeChoices.DATA_SOURCE,
+                        'data_source': first.pk,
+                        'data_path': 'automation',
+                    },
+                    {
+                        'name': 'Netbox Scripts',
+                        'key': 'netbox-scripts',
+                        'source_type': ProjectSourceTypeChoices.DATA_SOURCE,
+                        'data_source': claimed.pk,
+                        'data_path': 'automation/netbox',
+                    },
+                ],
+                format='json',
+                **self.header,
+            )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual([error['index'] for error in response.data['errors']], [1])
+        self.assertIn('Concurrent Claim', str(response.data['errors'][0]['errors']))
+        self.assertFalse(ScriptProject.objects.filter(key__in=('first-scripts', 'netbox-scripts')).exists())
 
     def test_key_is_immutable(self):
         self.add_permissions('netbox_scripts.change_scriptproject')

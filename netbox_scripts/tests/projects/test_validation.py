@@ -622,6 +622,24 @@ class VerdictTestCase(ValidationTestMixin, TestCase):
                 self.assertIsNone(revision.validation_job_id)
                 self.assertEqual(revision.validation_errors, [])
 
+    def test_lazy_module_getattr_does_not_prevent_validation(self):
+        script_file = self.declare('deploy.py')
+        source = (
+            b'import importlib\n\n'
+            b'from netbox_scripts.scripts import Script\n\n\n'
+            b'class Deploy(Script):\n'
+            b'    pass\n\n\n'
+            b'def __getattr__(name):\n'
+            b"    return importlib.import_module(f'netaddr.{name}')\n"
+        )
+
+        result = validate_revision(self.stage({'deploy.py': source}), job=self.job)
+
+        self.assertEqual(result.status, RevisionStatusChoices.VALID)
+        self.assertEqual([record['class_name'] for record in result.discovered_scripts], ['Deploy'])
+        script_file.refresh_from_db()
+        self.assertEqual(script_file.discovery_status, FileDiscoveryStatusChoices.DISCOVERED)
+
     def test_project_code_raising_during_discovery_is_an_invalid_verdict_and_spares_the_sibling(self):
         bad = self.declare('deploy.py')
         good = self.declare('audit.py')
@@ -629,8 +647,10 @@ class VerdictTestCase(ValidationTestMixin, TestCase):
             b'from netbox_scripts.scripts import Script\n\n\n'
             b'class Deploy(Script):\n'
             b'    pass\n\n\n'
-            b'def __getattr__(name):\n'
-            b'    raise RuntimeError(name)\n'
+            b'class Order(list):\n'
+            b'    def __iter__(self):\n'
+            b"        raise RuntimeError('script_order')\n\n\n"
+            b'script_order = Order()\n'
         )
         revision = self.stage({'deploy.py': source, 'audit.py': script_source('Audit')})
 
@@ -670,8 +690,10 @@ class VerdictTestCase(ValidationTestMixin, TestCase):
             b'from netbox_scripts.scripts import Script\n\n\n'
             b'class Deploy(Script):\n'
             b'    pass\n\n\n'
-            b'def __getattr__(name):\n'
-            b'    raise SystemExit(name)\n'
+            b'class Order(list):\n'
+            b'    def __iter__(self):\n'
+            b"        raise SystemExit('script_order')\n\n\n"
+            b'script_order = Order()\n'
         )
 
         with self.assertLogs('netbox.plugins.netbox_scripts.validation', 'ERROR'):
@@ -703,8 +725,10 @@ class VerdictTestCase(ValidationTestMixin, TestCase):
             b'    pass\n\n\n'
             b'class Deploy(Script):\n'
             b'    pass\n\n\n'
-            b'def __getattr__(name):\n'
-            b'    raise Halt(name)\n'
+            b'class Order(list):\n'
+            b'    def __iter__(self):\n'
+            b"        raise Halt('script_order')\n\n\n"
+            b'script_order = Order()\n'
         )
 
         with self.assertLogs('netbox.plugins.netbox_scripts.validation', 'ERROR') as logged:
@@ -739,8 +763,10 @@ class VerdictTestCase(ValidationTestMixin, TestCase):
             b'from netbox_scripts.scripts import Script\n\n\n'
             b'class Deploy(Script):\n'
             b'    pass\n\n\n'
-            b'def __getattr__(name):\n'
-            b'    raise JobTimeoutException("worker deadline")\n'
+            b'class Order(list):\n'
+            b'    def __iter__(self):\n'
+            b'        raise JobTimeoutException("worker deadline")\n\n\n'
+            b'script_order = Order()\n'
         )
         revision = self.stage({'deploy.py': source})
 
@@ -779,8 +805,10 @@ class VerdictTestCase(ValidationTestMixin, TestCase):
             b'from netbox_scripts.scripts import Script\n\n\n'
             b'class Deploy(Script):\n'
             b'    pass\n\n\n'
-            b'def __getattr__(name):\n'
-            b"    raise PermissionError(13, 'Permission denied', '/srv/netbox/private/settings.yaml')\n"
+            b'class Order(list):\n'
+            b'    def __iter__(self):\n'
+            b"        raise PermissionError(13, 'Permission denied', '/srv/netbox/private/settings.yaml')\n\n\n"
+            b'script_order = Order()\n'
         )
         revision = self.stage({'deploy.py': source})
 
@@ -832,8 +860,10 @@ class VerdictTestCase(ValidationTestMixin, TestCase):
             b'from netbox_scripts.scripts import Script\n\n\n'
             b'class Deploy(Script):\n'
             b'    pass\n\n\n'
-            b'def __getattr__(name):\n'
-            b'    import netaddr.absent_submodule\n'
+            b'class Order(list):\n'
+            b'    def __iter__(self):\n'
+            b'        import netaddr.absent_submodule\n\n\n'
+            b'script_order = Order()\n'
         )
         revision = self.stage({'deploy.py': source})
 
@@ -899,8 +929,10 @@ class VerdictTestCase(ValidationTestMixin, TestCase):
             b'from netbox_scripts.scripts import Script\n\n\n'
             b'class Deploy(Script):\n'
             b'    pass\n\n\n'
-            b'def __getattr__(name):\n'
-            b'    from .helpers import tool\n'
+            b'class Order(list):\n'
+            b'    def __iter__(self):\n'
+            b'        from .helpers import tool\n\n\n'
+            b'script_order = Order()\n'
         )
 
         with self.assertLogs('netbox.plugins.netbox_scripts.validation', 'ERROR') as logged:
@@ -934,8 +966,10 @@ class VerdictTestCase(ValidationTestMixin, TestCase):
             b'from netbox_scripts.scripts import Script\n\n\n'
             b'class Deploy(Script):\n'
             b'    pass\n\n\n'
-            b'def __getattr__(name):\n'
-            b'    import json.absent\n'
+            b'class Order(list):\n'
+            b'    def __iter__(self):\n'
+            b'        import json.absent\n\n\n'
+            b'script_order = Order()\n'
         )
 
         with self.assertLogs('netbox.plugins.netbox_scripts.validation', 'ERROR') as logged:
@@ -969,8 +1003,10 @@ class VerdictTestCase(ValidationTestMixin, TestCase):
             b'from netbox_scripts.scripts import Script\n\n\n'
             b'class Deploy(Script):\n'
             b'    pass\n\n\n'
-            b'def __getattr__(name):\n'
-            b"    raise ModuleNotFoundError('netaddr.absent_submodule', name=5)\n"
+            b'class Order(list):\n'
+            b'    def __iter__(self):\n'
+            b"        raise ModuleNotFoundError('netaddr.absent_submodule', name=5)\n\n\n"
+            b'script_order = Order()\n'
         )
 
         with self.assertLogs('netbox.plugins.netbox_scripts.validation', 'ERROR') as logged:
@@ -986,8 +1022,10 @@ class VerdictTestCase(ValidationTestMixin, TestCase):
             b'from netbox_scripts.scripts import Script\n\n\n'
             b'class Deploy(Script):\n'
             b'    pass\n\n\n'
-            b'def __getattr__(name):\n'
-            b'    raise KeyboardInterrupt()\n'
+            b'class Order(list):\n'
+            b'    def __iter__(self):\n'
+            b'        raise KeyboardInterrupt()\n\n\n'
+            b'script_order = Order()\n'
         )
         revision = self.stage({'deploy.py': source})
 
@@ -1005,8 +1043,10 @@ class VerdictTestCase(ValidationTestMixin, TestCase):
             b'from netbox_scripts.scripts import Script\n\n\n'
             b'class Deploy(Script):\n'
             b'    pass\n\n\n'
-            b'def __getattr__(name):\n'
-            b'    raise GeneratorExit()\n'
+            b'class Order(list):\n'
+            b'    def __iter__(self):\n'
+            b'        raise GeneratorExit()\n\n\n'
+            b'script_order = Order()\n'
         )
         revision = self.stage({'deploy.py': source})
 
@@ -1976,8 +2016,10 @@ class RevisionValidationJobTestCase(ValidationTestMixin, TestCase):
             b'from netbox_scripts.scripts import Script\n\n\n'
             b'class Deploy(Script):\n'
             b'    pass\n\n\n'
-            b'def __getattr__(name):\n'
-            b'    import netaddr.absent_submodule\n'
+            b'class Order(list):\n'
+            b'    def __iter__(self):\n'
+            b'        import netaddr.absent_submodule\n\n\n'
+            b'script_order = Order()\n'
         )
         revision = self.stage({'deploy.py': source})
 
@@ -2006,8 +2048,10 @@ class RevisionValidationJobTestCase(ValidationTestMixin, TestCase):
             b'from netbox_scripts.scripts import Script\n\n\n'
             b'class Deploy(Script):\n'
             b'    pass\n\n\n'
-            b'def __getattr__(name):\n'
-            b"    raise ModuleNotFoundError(__file__, name='netaddr.absent_submodule')\n"
+            b'class Order(list):\n'
+            b'    def __iter__(self):\n'
+            b"        raise ModuleNotFoundError(__file__, name='netaddr.absent_submodule')\n\n\n"
+            b'script_order = Order()\n'
         )
         revision = self.stage({'deploy.py': source})
 
@@ -2106,8 +2150,10 @@ class RevisionValidationJobTestCase(ValidationTestMixin, TestCase):
             b'from netbox_scripts.scripts import Script\n\n\n'
             b'class Deploy(Script):\n'
             b'    pass\n\n\n'
-            b'def __getattr__(name):\n'
-            b'    raise RuntimeError(__file__)\n'
+            b'class Order(list):\n'
+            b'    def __iter__(self):\n'
+            b'        raise RuntimeError(__file__)\n\n\n'
+            b'script_order = Order()\n'
         )
         self.assert_an_invalid_verdict_keeps_runtime_identities_out_of_the_job(source)
 

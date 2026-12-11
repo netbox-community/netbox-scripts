@@ -421,6 +421,8 @@ The plugin reimplements the built-in authoring API, with these differences:
   are rejected rather than emulated.
 - Discovery publishes classes defined by the Script File or explicitly selected
   in `script_order`, not every imported Script subclass bound in that module.
+- When used, `script_order` must be a variable of the Script File. The built-in
+  implementation also reads one supplied by a module-level `__getattr__()`.
 - System logging uses
   `netbox.plugins.netbox_scripts.scripts.<project key>.<module>.<Class>` instead
   of `netbox.scripts`. Update handlers and filters that depend on the old logger

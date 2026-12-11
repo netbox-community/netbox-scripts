@@ -1,3 +1,6 @@
+from importlib import import_module
+
+from django.apps import apps
 from django.core.exceptions import ValidationError
 from django.db import DEFAULT_DB_ALIAS, IntegrityError, connection, transaction
 from django.test import TestCase
@@ -23,6 +26,8 @@ from netbox_scripts.utils import source_path_to_dotted_name
 
 DIGEST_A = 'a' * 64
 DIGEST_B = 'b' * 64
+
+position_migration = import_module('netbox_scripts.migrations.0003_netboxscript_position')
 
 
 class NetBoxScriptTestCase(TestCase):
@@ -74,8 +79,8 @@ class NetBoxScriptTestCase(TestCase):
         self.assertEqual(instance.full_name, 'tools.deploy.DeployDevices')
 
     def test_the_system_managed_fields_are_not_editable(self):
-        # editable=False is what keeps them off every form and makes DRF render them read-only.
-        for field in ('display_name', 'description', 'is_retired', 'last_seen_revision', 'metadata'):
+        # Keep published fields off automatically generated forms.
+        for field in PUBLISHED_SCRIPT_FIELDS:
             with self.subTest(field=field):
                 self.assertFalse(NetBoxScript._meta.get_field(field).editable)
 
@@ -364,6 +369,7 @@ class NetBoxScriptTestCase(TestCase):
                 {
                     'module_path': script.module_path,
                     'class_name': script.class_name,
+                    'position': 0,
                     'display_name': 'After',
                     'description': 'After',
                     'metadata': {'job_timeout': 60},
@@ -376,6 +382,51 @@ class NetBoxScriptTestCase(TestCase):
         after = {field.attname: getattr(script, field.attname) for field in NetBoxScript._meta.concrete_fields}
         written = {name for name, value in after.items() if before[name] != value} - {'last_updated'}
         self.assertEqual(written, set(PUBLISHED_SCRIPT_FIELDS))
+
+    def test_the_position_migration_copies_each_scripts_recorded_position(self):
+        older = ScriptProjectRevision.objects.create(
+            project=self.project,
+            digest='c' * 64,
+            status=RevisionStatusChoices.RETIRED,
+            discovered_scripts=[
+                {'module_path': 'deploy', 'class_name': 'Gone', 'position': 0},
+                {'module_path': 'deploy', 'class_name': 'Zulu', 'position': 1},
+            ],
+        )
+        ScriptProjectRevision.objects.filter(pk=self.revision.pk).update(
+            discovered_scripts=[
+                {'module_path': 'deploy', 'class_name': 'Zulu', 'position': 0},
+                {'module_path': 'deploy', 'class_name': 'Alpha', 'position': 1},
+                {'module_path': 'tools', 'class_name': 'Alpha', 'position': 2},
+            ]
+        )
+        ScriptProjectRevision.objects.filter(pk=self.other_revision.pk).update(
+            discovered_scripts=[{'module_path': 'deploy', 'class_name': 'Alpha', 'position': 0}]
+        )
+        for module_path, class_name in (('deploy', 'Zulu'), ('deploy', 'Alpha'), ('tools', 'Alpha')):
+            self._script(module_path=module_path, class_name=class_name, last_seen_revision=self.revision)
+        self._script(class_name='Gone', is_retired=True, last_seen_revision=older)
+        self._script(project=self.other_project, class_name='Alpha', last_seen_revision=self.other_revision)
+        self._script(project=self.other_project, module_path='tools', class_name='Alpha')
+
+        with connection.schema_editor() as schema_editor:
+            position_migration.populate_positions(apps, schema_editor)
+
+        project, other = self.project.pk, self.other_project.pk
+        self.assertEqual(
+            {
+                (script.project_id, script.module_path, script.class_name): script._position
+                for script in NetBoxScript.objects.all()
+            },
+            {
+                (project, 'deploy', 'Zulu'): 0,
+                (project, 'deploy', 'Alpha'): 1,
+                (project, 'tools', 'Alpha'): 2,
+                (project, 'deploy', 'Gone'): 0,
+                (other, 'deploy', 'Alpha'): 0,
+                (other, 'tools', 'Alpha'): None,
+            },
+        )
 
 
 class SourcePathToDottedNameTestCase(TestCase):

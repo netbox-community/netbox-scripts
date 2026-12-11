@@ -170,6 +170,19 @@ class NetBoxScriptViewTestCase(TestCase):
             (project.key, [row.record.full_name for row in rows]) for project, rows in response.context['table'].groups
         ]
 
+    def recorded_order_project(self):
+        """Create a Project with two ordered Scripts and one without a recorded position."""
+        project = ScriptProject.objects.create(name='Ordered Project', key='ordered-project')
+        for class_name, position in (('Zulu', 0), ('Alpha', 1), ('Legacy', None)):
+            NetBoxScript.objects.create(
+                project=project,
+                module_path='deploy',
+                class_name=class_name,
+                display_name=class_name,
+                _position=position,
+            )
+        return project
+
     def test_get_absolute_url_resolves(self):
         # The inherited implementation reverses with no fallback, so it needs the detail route.
         self.assertEqual(self.script.get_absolute_url(), f'/plugins/netbox-scripts/scripts/{self.script.pk}/')
@@ -225,6 +238,26 @@ class NetBoxScriptViewTestCase(TestCase):
         client.force_login(get_user_model().objects.create_user(username='listless'))
         response = client.get('/plugins/netbox-scripts/scripts/')
         self.assertEqual(response.status_code, 403)
+
+    def test_the_table_lists_a_module_in_its_recorded_order(self):
+        project = self.recorded_order_project()
+
+        response = self.list_page(project_id=project.pk)
+
+        self.assertEqual(
+            [row.record.full_name for row in response.context['table'].rows],
+            ['deploy.Zulu', 'deploy.Alpha', 'deploy.Legacy'],
+        )
+
+    def test_a_sort_still_orders_the_table_by_its_column(self):
+        project = self.recorded_order_project()
+
+        response = self.list_page(project_id=project.pk, sort='class_name')
+
+        self.assertEqual(
+            [row.record.full_name for row in response.context['table'].rows],
+            ['deploy.Alpha', 'deploy.Legacy', 'deploy.Zulu'],
+        )
 
     def test_no_create_route_is_registered(self):
         # Rows are derived from an activated revision, so authoring one has no route.
@@ -328,6 +361,15 @@ class NetBoxScriptViewTestCase(TestCase):
         self.assertEqual(
             self.outline(response),
             [('lab-one', ['a.Alpha', 'c.Gamma']), ('lab-two', ['b.Beta'])],
+        )
+
+    def test_the_grouped_view_lists_a_module_in_its_recorded_order(self):
+        project = self.recorded_order_project()
+
+        response = self.list_page(view='grouped', project_id=project.pk)
+
+        self.assertEqual(
+            self.outline(response), [('ordered-project', ['deploy.Zulu', 'deploy.Alpha', 'deploy.Legacy'])]
         )
 
     def test_a_sort_does_not_reorder_the_grouped_view(self):

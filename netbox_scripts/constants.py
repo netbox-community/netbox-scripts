@@ -10,6 +10,7 @@ AUTHORIZED_SOURCE_MOVES = '_authorized_source_moves'
 # Synchronization owns these on a Script. Attnames, so a row re-read under the lock can assign
 # them straight back, which is what a save naming no fields does with them.
 PUBLISHED_SCRIPT_FIELDS = (
+    '_position',
     'description',
     'display_name',
     'is_retired',

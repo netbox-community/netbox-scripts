@@ -50,9 +50,6 @@ logger = logging.getLogger('netbox.plugins.netbox_scripts.views')
 DEFAULT_POLL_INTERVAL = '5s'
 POLL_INTERVALS = {JobStatusChoices.STATUS_SCHEDULED: '60s'}
 
-# Project names can repeat, so the Project ID keeps each Project's rows together.
-GROUPED_ORDERING = ('project__name', 'project_id', 'module_path', 'class_name')
-
 
 @register_model_view(NetBoxScript, 'list', path='', detail=False)
 class NetBoxScriptListView(generic.ObjectListView):
@@ -81,7 +78,6 @@ class NetBoxScriptListView(generic.ObjectListView):
         # Exports and partial updates keep the table.
         if view == ScriptListViewChoices.GROUPED and 'export' not in request.GET and not htmx_partial(request):
             self.table = NetBoxScriptGroupedTable
-            self.queryset = self.queryset.order_by(*GROUPED_ORDERING)
         return super().get(request)
 
     def get_extra_context(self, request):

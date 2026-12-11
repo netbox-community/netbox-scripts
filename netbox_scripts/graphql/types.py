@@ -78,7 +78,7 @@ class ScriptFileType(PrimaryObjectType):
 @strawberry_django.type(
     NetBoxScript,
     name='NetBoxScriptType',
-    fields='__all__',
+    exclude=('_position',),
     filters=NetBoxScriptFilter,
     pagination=True,
 )

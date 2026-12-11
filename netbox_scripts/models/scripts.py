@@ -34,12 +34,11 @@ class NetBoxScript(JobsMixin, PrimaryModel):
     script file is provenance recorded in the revision snapshot, not a relational parent,
     because a helper file can publish a class without being a script file itself.
 
-    Rows are derived from an activated revision rather than authored. Synchronization owns the
-    display name, description, metadata, retirement, and last seen revision, and a save naming no
-    fields restores them, so an ordinary edit cannot write a stale copy back. enabled and the three
-    execution overrides belong to the administrator. A script the active revision stops publishing
-    is retired rather than deleted, which preserves the primary key and with it the Job history the
-    row has accumulated.
+    Synchronization manages the fields listed in PUBLISHED_SCRIPT_FIELDS. A full save restores
+    their stored values to prevent stale edits from overwriting a newer publication.
+
+    Administrators manage enabled and the execution overrides. Scripts removed from a revision are
+    retired so their identity and Job history are preserved.
     """
 
     project = models.ForeignKey(
@@ -118,10 +117,18 @@ class NetBoxScript(JobsMixin, PrimaryModel):
         editable=False,
         help_text=_('Execution defaults the most recent validation read from the class.'),
     )
+    # Discovery position in the last revision that published this Script.
+    _position = models.PositiveIntegerField(
+        blank=True,
+        null=True,
+        editable=False,
+    )
 
     class Meta:
         app_label = 'netbox_scripts'
-        ordering = ('project', 'module_path', 'class_name')
+        # Project names can repeat, so the Project ID keeps each Project's rows together.
+        # Retired Scripts can share a position with a Script in the current revision.
+        ordering = ('project__name', 'project_id', 'module_path', 'is_retired', '_position', 'class_name')
         verbose_name = _('script')
         verbose_name_plural = _('scripts')
         # Their own actions, not forms of changing the row. The codename is the bare action,

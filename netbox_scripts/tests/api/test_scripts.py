@@ -116,6 +116,32 @@ class NetBoxScriptAPIViewTestCase(PluginAPIViewTestCase, APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data['class_name'], 'DeployDevices')
 
+    def test_position_not_in_response(self):
+        NetBoxScript.objects.filter(pk=self.script.pk).update(_position=3)
+        self.add_permissions('netbox_scripts.view_netboxscript')
+
+        response = self.client.get(self._get_detail_url(self.script), **self.header)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertNotIn('_position', response.data)
+        self.assertNotIn('position', response.data)
+
+    def test_the_list_follows_the_recorded_order(self):
+        project = ScriptProject.objects.create(name='Ordered API Project', key='ordered-api-project')
+        for class_name, position in (('Zulu', 0), ('Alpha', 1)):
+            NetBoxScript.objects.create(
+                project=project,
+                module_path='deploy',
+                class_name=class_name,
+                display_name=class_name,
+                _position=position,
+            )
+        self.add_permissions('netbox_scripts.view_netboxscript')
+
+        response = self.client.get(f'{self._get_list_url()}?project_id={project.pk}', **self.header)
+
+        self.assertEqual([script['class_name'] for script in response.data['results']], ['Zulu', 'Alpha'])
+
     def test_the_detail_endpoint_requires_permission(self):
         response = self.client.get(self._get_detail_url(self.script), **self.header)
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)

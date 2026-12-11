@@ -45,8 +45,7 @@ class NetBoxScriptSerializer(PrimaryModelSerializer):
             'last_updated',
         )
         brief_fields = ('id', 'url', 'display', 'module_path', 'class_name', 'display_name')
-        # Everything synchronization owns. Named explicitly rather than left to editable=False,
-        # so opening a write path takes a deliberate edit here.
+        # Keep published fields read-only even if their model definitions change.
         read_only_fields = (
             'project',
             'module_path',

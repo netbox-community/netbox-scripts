@@ -134,6 +134,24 @@ the `object-list` and `filters-form` ids that the inherited `tabs` block
 targets, which NetBox does not document. After a NetBox upgrade, check that
 both tabs of the grouped view still switch.
 
+**Script Log pagination.** `netboxscript_result_log.html` wraps the Script Log
+controls and table in an `htmx-container` with the ID `script-log`.
+Pagination and sorting rely on the internal htmx behavior of NetBox's
+`inc/paginator.html` and `inc/table_htmx.html` templates, which use
+`hx-target="closest .htmx-container"` and `hx-swap="outerHTML"`.
+
+The templates build request URLs from `table.htmx_url` and the updated query
+string. Since `NetBoxScriptLogTable` extends `BaseTable`, which does not define
+`htmx_url`, `table.htmx_url` renders as an empty string and requests are sent
+to the result page itself. `NetBoxScriptResultView` in `views/scripts.py`
+returns only the Script Log fragment when it receives `HX-Target: script-log`.
+
+The tests supply this header directly, so changes to NetBox's templates or
+tables could break fragment updates without causing these tests to fail.
+After upgrading NetBox, open a completed run with a Script log spanning
+multiple pages and verify that changing the page, page size or sort order
+updates only the Script Log controls and table.
+
 ## Why they are not avoidable
 
 These dependencies are not optional. Without the request processors, a Script's

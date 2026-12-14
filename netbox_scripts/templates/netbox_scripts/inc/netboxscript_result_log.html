@@ -1,0 +1,50 @@
+{% load helpers %}
+{% load i18n %}
+{% load render_table from django_tables2 %}
+{% comment %}
+The Script log of one run's result page, with its threshold and table controls.
+
+Served on its own to its page, page size and sort links, so a page switch swaps this container alone.
+
+Context: see NetBoxScriptResultView.
+{% endcomment %}
+<div class="htmx-container" id="script-log">
+  <div class="card-body d-flex flex-wrap align-items-center gap-2 d-print-none">
+    <div>{% trans "Log threshold" %}</div>
+    <div class="dropdown">
+      <button class="btn btn-outline-secondary dropdown-toggle"
+              type="button"
+              data-bs-toggle="dropdown"
+              aria-expanded="false">{{ log_levels|get_key:log_threshold }}</button>
+      <div class="dropdown-menu">
+        {% for level, label in log_levels.items %}
+          <a class="dropdown-item d-flex justify-content-between"
+             href="{% querystring log_threshold=level page=None %}">
+            {{ label }}
+            {% if level == log_threshold %}<span class="badge bg-green ms-auto"></span>{% endif %}
+          </a>
+        {% endfor %}
+      </div>
+    </div>
+    <div class="ms-auto">
+      <button type="button"
+              data-bs-toggle="modal"
+              data-bs-target="#NetBoxScriptLogTable_config"
+              title="{% trans "Configure Table" %}"
+              class="btn btn-outline-secondary">
+        <i class="mdi mdi-cog" aria-hidden="true"></i> {% trans "Configure Table" %}
+      </button>
+    </div>
+  </div>
+  <div class="table-responsive">
+    {% with preferences|get_key:"pagination.placement" as paginator_placement %}
+      {% if paginator_placement == "top" or paginator_placement == "both" %}
+        {% include "inc/paginator.html" with htmx=True paginator=table.paginator page=table.page placement="top" %}
+      {% endif %}
+      {% render_table table 'inc/table_htmx.html' %}
+      {% if paginator_placement != "top" %}
+        {% include "inc/paginator.html" with htmx=True paginator=table.paginator page=table.page %}
+      {% endif %}
+    {% endwith %}
+  </div>
+</div>

@@ -123,6 +123,10 @@ missing revision modules, exceptions such as `RuntimeError` and `SystemExit`
 raised by Project code during import, unimportable declared paths,
 publication conflicts, declared files absent from the manifest and native
 extension modules a revision holds from an earlier release.
+A relative import that climbs above the Project root, such as
+`from ..helpers import tool` in a Script File at the root, is a content error
+too, and its stored validation error names the module
+`<outside revision>.helpers`.
 
 **Environment failures leave the revision retryable.** Storage, cache, host
 I/O and recoverable import failures return it to `materialized` and fail the

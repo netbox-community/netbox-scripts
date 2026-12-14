@@ -11,6 +11,8 @@ from django.core.exceptions import SuspiciousOperation, ValidationError
 from django.utils.text import slugify
 from django.utils.translation import gettext_lazy as _
 
+from core.models import DataSource
+
 from ..choices import ActivationPolicyChoices, ProjectSourceTypeChoices
 from ..compat import MIGRATION_HINTS
 from ..models import MigrationRun, ScriptProject
@@ -30,6 +32,7 @@ __all__ = (
     'created_upload_projects',
     'existing_project',
     'group',
+    'matches_project',
 )
 
 READY = 'ready'
@@ -143,22 +146,31 @@ def _path(module):
 def _existing_project_findings(proposed):
     """Return a blocking finding for each proposal an existing Script Project collides with."""
     records = created_upload_projects()
+    holders = ScriptProject.objects.in_bulk(
+        {proposal.key for proposal in proposed if proposal.source_type == ProjectSourceTypeChoices.DATA_SOURCE},
+        field_name='key',
+    )
     findings = []
     for proposal in proposed:
         upload = proposal.source_type == ProjectSourceTypeChoices.UPLOAD
+        reused = False
         for project in _colliding_projects(proposal):
-            if upload and not created_by_staging(proposal, project, records):
-                findings.append(_key_taken_finding(proposal, project))
-            elif project.data_path == proposal.data_path or upload:
+            if matches_project(proposal, project, records):
+                reused = True
                 if project.activation_policy != ActivationPolicyChoices.MANUAL:
                     findings.append(_not_manual_finding(proposal, project))
+            elif upload:
+                findings.append(_key_taken_finding(proposal, project))
             else:
                 findings.append(_conflict_finding(proposal, project))
+        # Staging creates a Data Source proposal's Project under its key unless one holds its directory.
+        if not upload and not reused and proposal.key in holders:
+            findings.append(_key_taken_finding(proposal, holders[proposal.key]))
     return findings
 
 
 def _colliding_projects(proposal):
-    """Return the existing Projects staging would reuse or be refused by for one proposal."""
+    """Return the Projects holding an uploaded proposal's key, or overlapping a Data Source proposal's directory."""
     if proposal.source_type == ProjectSourceTypeChoices.UPLOAD:
         return ScriptProject.objects.filter(key=proposal.key)
     siblings = ScriptProject.objects.filter(
@@ -169,17 +181,29 @@ def _colliding_projects(proposal):
 
 
 def _key_taken_finding(proposal, project):
-    """Return the finding for an unrelated Project holding an uploaded module's key."""
+    """Return the finding for an unrelated Project holding a proposal's key."""
+    if proposal.source_type == ProjectSourceTypeChoices.UPLOAD:
+        message = _(
+            'Script Project "{name}" holds the key "{key}" proposed for the uploaded module "{module}", but '
+            'migration staging has no record of creating it for that module. Review this conflict before '
+            'staging again.'
+        ).format(name=project.name, key=proposal.key, module=proposal.name)
+    else:
+        message = _(
+            'Script Project "{name}" holds the key "{key}" proposed for {path} on Data Source "{source}", but does '
+            'not hold that directory. Review this conflict before staging again.'
+        ).format(
+            name=project.name,
+            key=proposal.key,
+            path=proposal.data_path or _ROOT_NAME,
+            source=DataSource.objects.get(pk=proposal.data_source_id),
+        )
     return {
         'level': BLOCKING,
         'code': 'project_key_taken',
         'pk': None,
         'path': proposal.data_path,
-        'message': _(
-            'Script Project "{name}" holds the key "{key}" proposed for the uploaded module "{module}", but '
-            'migration staging has no record of creating it for that module. Review this conflict before '
-            'staging again.'
-        ).format(name=project.name, key=proposal.key, module=proposal.name),
+        'message': message,
     }
 
 
@@ -497,3 +521,14 @@ def existing_project(project_plan):
         data_source_id=project_plan.data_source_id,
         data_path=project_plan.data_path,
     ).first()
+
+
+def matches_project(proposal, project, records):
+    """Whether the Project is the one migration staging uses for the proposal."""
+    if proposal.source_type == ProjectSourceTypeChoices.UPLOAD:
+        return created_by_staging(proposal, project, records)
+    return (
+        project.source_type == ProjectSourceTypeChoices.DATA_SOURCE
+        and project.data_source_id == proposal.data_source_id
+        and project.data_path == proposal.data_path
+    )

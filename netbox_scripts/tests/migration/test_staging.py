@@ -129,6 +129,12 @@ class LegacySourceMixin:
         key = next(item.key for item in proposals if item.source_type == ProjectSourceTypeChoices.UPLOAD)
         return ScriptProject.objects.create(name='Unrelated', key=key, source_type=ProjectSourceTypeChoices.UPLOAD)
 
+    def unrelated_data_source_key_holder(self, **fields):
+        """Create an unrelated Project under the key proposed for the synced module's directory."""
+        proposals = plan.group(source.legacy_modules())
+        key = next(item.key for item in proposals if item.source_type == ProjectSourceTypeChoices.DATA_SOURCE)
+        return ScriptProject.objects.create(name='Unrelated', key=key, **fields)
+
 
 class ExistingProjectStagingTestCase(LegacySourceMixin, TestCase):
     """A Project an operator already made is reused only where reusing it changes nothing."""
@@ -264,6 +270,13 @@ class ExistingProjectStagingTestCase(LegacySourceMixin, TestCase):
         project = self.unrelated_upload_project()
 
         self.assert_staging_blocked(project, 'but migration staging has no record of creating it for that module')
+
+    def test_an_unrelated_project_holding_the_data_source_key_blocks_the_whole_pass(self):
+        project = self.unrelated_data_source_key_holder()
+
+        self.assert_staging_blocked(
+            project, 'proposed for automation on Data Source "Automation", but does not hold that directory'
+        )
 
     def test_an_unrelated_project_appearing_after_the_gate_is_refused(self):
         real = staging.stage

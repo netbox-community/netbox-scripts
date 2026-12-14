@@ -856,3 +856,27 @@ class ExistingProjectTestCase(TestCase):
         report = plan.build_report()
 
         self.assertIn('project_key_taken', self.codes(report))
+
+    def test_an_unrelated_project_holding_a_data_source_key_blocks(self):
+        self.legacy_module('scripts/deploy.py')
+        key = plan.group(source.legacy_modules())[0].key
+        ScriptProject.objects.create(name='Unrelated', key=key)
+
+        report = plan.build_report()
+
+        taken = [finding for finding in report['findings'] if finding['code'] == 'project_key_taken']
+        self.assertEqual(len(taken), 1)
+        self.assertIn(
+            f'holds the key "{key}" proposed for scripts on Data Source "Repo", but does not hold', taken[0]['message']
+        )
+        self.assertEqual(report['status'], plan.BLOCKING)
+
+    def test_a_project_holding_the_directory_leaves_its_proposed_key_unused(self):
+        self.legacy_module('scripts/deploy.py')
+        self.project('scripts', ActivationPolicyChoices.MANUAL)
+        ScriptProject.objects.create(name='Unrelated', key=plan.group(source.legacy_modules())[0].key)
+
+        report = plan.build_report()
+
+        self.assertNotIn('project_key_taken', self.codes(report))
+        self.assertNotEqual(report['status'], plan.BLOCKING)

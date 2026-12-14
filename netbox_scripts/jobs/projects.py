@@ -4,6 +4,7 @@ import logging
 
 from django.db import transaction
 from django.utils.translation import gettext_lazy as _
+from rq.exceptions import ShutDownImminentException
 from rq.timeouts import JobTimeoutException
 
 from core.exceptions import JobFailed
@@ -294,7 +295,9 @@ class RevisionValidationJob(JobRunner):
             # Kept for the error handlers, which must not re-read a project deleted in the meantime.
             storage_key = str(revision.project.storage_key)
             if revision.status not in VERDICT_REVISION_STATUSES:
-                revision = validate_revision(revision, job=self.job, passthrough=(JobTimeoutException,))
+                revision = validate_revision(
+                    revision, job=self.job, passthrough=(JobTimeoutException, ShutDownImminentException)
+                )
         except VANISHED_EXCEPTIONS:
             if ScriptProjectRevision.objects.filter(pk=revision_pk).exists():
                 raise

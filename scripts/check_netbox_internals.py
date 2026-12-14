@@ -106,6 +106,7 @@ ROWS = (
     ('utilities.data.normalize_update_fields', 'utilities.data:normalize_update_fields'),
     ('utilities.rqworker.get_queue_for_model', 'utilities.rqworker:get_queue_for_model'),
     ('rq.utils.parse_timeout', 'rq.utils:parse_timeout'),
+    ('rq.exceptions.ShutDownImminentException', 'rq.exceptions:ShutDownImminentException'),
     ('rq.exceptions.TimeoutFormatError', 'rq.exceptions:TimeoutFormatError'),
     ('rq.timeouts.JobTimeoutException', 'rq.timeouts:JobTimeoutException'),
     ('utilities.rqworker.any_workers_for_queue', 'utilities.rqworker:any_workers_for_queue'),

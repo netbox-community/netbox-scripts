@@ -50,6 +50,23 @@ and an `EVENTS_PIPELINE` consumer may pickle it. Read
 `scripts/check_cloud_compat.py` flags a stored request, and the test
 configuration pickles each queued event's object.
 
+Text a user can read is written for that user. Responses, form and field
+errors, flash messages, page content, Job log lines and model fields served to
+users all count, including a value stored now and shown later. Show a fixed
+translated message, or the fixed message of an exception raised to refuse that
+user's own request or input, such as `ValidationError` or `AbortRequest`. Never
+show the message of any other exception, its class name or a traceback. Catch
+it, say what failed and where to look, and log the original: an expected
+refusal at WARNING without a traceback, an unexpected failure with
+`logger.exception()`, and values from a record that failed verification with
+`%r`, so control characters stay escaped.
+
+Errors from a Script author's own code are the exception, shown so the author
+can fix them: the import failures an `invalid` verdict records on the revision
+and its Script Files, and the exception that ends a Script run. They keep
+their message, and where recorded their exception type and traceback, with
+runtime namespaces, storage identities and cache paths stripped.
+
 ### URLs, filters and permissions
 
 URL segments should not repeat the plugin name. Use `script-files/`, not

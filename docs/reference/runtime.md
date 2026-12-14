@@ -134,16 +134,25 @@ treated as a content error. This includes an uninstalled distribution and
 `import helpers` when the intended file is the Project's own `helpers.py`.
 Use a relative import for Project-local modules.
 
-When validation meets a storage, cache or host I/O failure, the revision's
+When a storage, cache or host I/O failure, a missing or damaged stored
+revision, or a recoverable import failure prevents a verdict, the revision's
 failure reason and the validation Job's log give a fixed message instead of the
-error's own text, which can name server paths. The server log keeps the
-original error with its traceback under the
-`netbox.plugins.netbox_scripts.validation` logger. Such a failure while
-activating the revision after its verdict gets a fixed message in the Job's
-log as well, with the original under `netbox.plugins.netbox_scripts.jobs`.
-Reconciliation, Script File refresh and Script run Jobs report such a failure
-the same way. The run page does too when it cannot load a Script, with the
-original under `netbox.plugins.netbox_scripts.views`. A missing or damaged
+error's own text, which can name server paths. A Script File that fails to
+import is named by its Project-relative path, and a missing module is named
+when its name is a Python module path. The server log keeps the original error
+under the `netbox.plugins.netbox_scripts.validation` logger: a missing module
+as a warning, and any other failure with its traceback. A missing or damaged
+stored revision is logged under `netbox.plugins.netbox_scripts.storage`
+instead. Any other exception that escapes the validation Job ends it as
+**Errored**, with the error and its traceback recorded by NetBox. An
+interrupted or stopped worker is not recorded this way.
+
+A storage, cache or host I/O failure while activating the revision after its
+verdict gets a fixed message in the Job's log as well, with the original under
+`netbox.plugins.netbox_scripts.jobs`. Reconciliation, Script File refresh and
+Script run Jobs report such a failure the same way. The run page does too when
+it cannot load a Script, with the original under
+`netbox.plugins.netbox_scripts.views`. On these surfaces, a missing or damaged
 stored revision keeps its own message. A missing revision is identified by the
 first 12 characters of its digest. A damaged revision also lists up to three
 affected Project-relative file paths, shortening long ones in the middle, with
@@ -153,9 +162,9 @@ Project-relative path. The server log records the full storage location under
 damaged revisions.
 
 If the Script File snapshot or manifest recorded on the revision fails
-verification, the revision returns to `materialized` with a fixed reason in
-`last_validation_failure`. The validation Job's log keeps the verification
-message, and the problems found are logged as a warning under
+verification, the revision returns to `materialized` with the same fixed
+reason as a damaged stored revision, in `last_validation_failure` and the
+validation Job's log. The problems found are logged as a warning under
 `netbox.plugins.netbox_scripts.validation`.
 
 A Job that reaches its timeout while it reads, writes or removes a stored
@@ -165,9 +174,9 @@ verdict also returns its revision to `materialized`. A Script run ends as
 **Failed** instead, with the timeout in its Job log.
 
 A validation Job that reaches its timeout before its verdict shows a fixed
-timeout message. The server log keeps the original timeout and its full
-traceback, which can name server paths, under the
-`netbox.plugins.netbox_scripts.jobs` logger.
+timeout message, and its revision records a fixed timeout reason. The server
+log keeps the original timeout and its full traceback, which can name server
+paths, under the `netbox.plugins.netbox_scripts.jobs` logger.
 
 Each validation Job has a fixed timeout of 10 minutes for the entire Job,
 not for each Script File or Script. Slow module imports, Script construction

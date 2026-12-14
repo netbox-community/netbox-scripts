@@ -14,7 +14,13 @@ from ..choices import ActivationPolicyChoices, RevisionStatusChoices
 from ..constants import ACTIVATABLE_REVISION_STATUSES, VALIDATION_JOB_TIMEOUT, VERDICT_REVISION_STATUSES
 from ..models import ScriptProject, ScriptProjectRevision
 from ..projects import activation
-from ..projects.validation import ValidationStateError, build_error_sanitizer, storage_failure_reason, validate_revision
+from ..projects.validation import (
+    ValidationStateError,
+    build_error_sanitizer,
+    storage_failure_reason,
+    validate_revision,
+    validation_failure_reason,
+)
 from ..runtime.exceptions import ScriptFileImportError
 from ..storage import service
 from ..storage.exceptions import (
@@ -325,8 +331,8 @@ class RevisionValidationJob(JobRunner):
             # is rendered up front, because the job log records it verbatim.
             sanitize = build_error_sanitizer(storage_key, revision.digest)
             detail = sanitize(
-                _('Revision validation could not complete and needs another run: {error}').format(
-                    error=storage_failure_reason(error) or error
+                _('Revision validation could not complete and needs another run: {reason}').format(
+                    reason=validation_failure_reason(error)
                 )
             )
             self.logger.error(detail)

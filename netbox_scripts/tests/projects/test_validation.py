@@ -11,6 +11,7 @@ from django.core.files.base import ContentFile
 from django.db import OperationalError
 from django.test import TestCase, override_settings
 from django.utils import timezone
+from rq.exceptions import ShutDownImminentException
 from rq.timeouts import JobTimeoutException
 
 from core.choices import JobStatusChoices
@@ -2306,6 +2307,82 @@ class RevisionValidationJobTestCase(ValidationTestMixin, TestCase):
         revision.refresh_from_db()
         self.assertEqual(job.status, JobStatusChoices.STATUS_COMPLETED)
         self.assertEqual(revision.status, RevisionStatusChoices.VALID)
+
+    def test_a_worker_shutdown_during_import_escapes_and_leaves_the_revision_retryable(self):
+        self.declare('deploy.py')
+        revision = self.stage({'deploy.py': b'import time\ntime.sleep(0)\n' + SCRIPT_FILES['deploy.py']})
+        runner = RevisionValidationJob(self.make_job())
+        shutdown = ShutDownImminentException('shut down imminent (signal: SIGRTMIN)', {})
+
+        with (
+            mock.patch('time.sleep', side_effect=shutdown) as pause,
+            self.assertRaises(ShutDownImminentException) as raised,
+        ):
+            runner.run(revision_pk=revision.pk)
+
+        pause.assert_called_once_with(0)
+        self.assertIs(raised.exception, shutdown)
+        revision.refresh_from_db()
+        self.assertEqual(revision.status, RevisionStatusChoices.MATERIALIZED)
+        self.assertIsNone(revision.validation_job_id)
+        self.assertIsNone(revision.validation_started)
+        self.assertEqual(revision.validation_errors, [])
+        self.assertEqual(validate_revision(revision, job=self.make_job()).status, RevisionStatusChoices.VALID)
+
+    def test_a_worker_shutdown_during_discovery_releases_the_claim(self):
+        self.declare('deploy.py')
+        source = (
+            b'from rq.exceptions import ShutDownImminentException\n'
+            b'from netbox_scripts.scripts import Script\n\n\n'
+            b'class Deploy(Script):\n'
+            b'    pass\n\n\n'
+            b'class Order(list):\n'
+            b'    def __iter__(self):\n'
+            b"        raise ShutDownImminentException('shut down imminent (signal: SIGRTMIN)', {})\n\n\n"
+            b'script_order = Order()\n'
+        )
+        revision = self.stage({'deploy.py': source})
+
+        with self.assertRaises(ShutDownImminentException):
+            RevisionValidationJob(self.make_job()).run(revision_pk=revision.pk)
+
+        revision.refresh_from_db()
+        self.assertEqual(revision.status, RevisionStatusChoices.MATERIALIZED)
+        self.assertIsNone(revision.validation_job_id)
+        self.assertIsNone(revision.validation_started)
+        self.assertEqual(revision.validation_errors, [])
+
+    def test_a_worker_shutdown_during_inspection_releases_the_claim(self):
+        self.declare('deploy.py')
+        source = (
+            b'from rq.exceptions import ShutDownImminentException\n'
+            b'from netbox_scripts.scripts import Script\n\n\n'
+            b'class Interrupted:\n'
+            b'    def __str__(self):\n'
+            b"        raise ShutDownImminentException('shut down imminent (signal: SIGRTMIN)', {})\n\n\n"
+            b'class Deploy(Script):\n'
+            b'    description = Interrupted()\n'
+        )
+        revision = self.stage({'deploy.py': source})
+
+        with self.assertRaises(ShutDownImminentException):
+            RevisionValidationJob(self.make_job()).run(revision_pk=revision.pk)
+
+        revision.refresh_from_db()
+        self.assertEqual(revision.status, RevisionStatusChoices.MATERIALIZED)
+        self.assertIsNone(revision.validation_job_id)
+        self.assertIsNone(revision.validation_started)
+        self.assertEqual(revision.validation_errors, [])
+
+    def test_system_exit_during_import_is_an_invalid_verdict(self):
+        self.declare('deploy.py')
+        revision = self.stage({'deploy.py': b'raise SystemExit(3)\n'})
+
+        RevisionValidationJob(self.make_job()).run(revision_pk=revision.pk)
+
+        revision.refresh_from_db()
+        self.assertEqual(revision.status, RevisionStatusChoices.INVALID)
+        self.assertEqual([record['code'] for record in revision.validation_errors], ['script_file_import_failed'])
 
     def test_project_code_raising_during_discovery_keeps_runtime_identities_out_of_the_job(self):
         source = (

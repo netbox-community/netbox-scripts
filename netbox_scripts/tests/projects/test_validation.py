@@ -59,9 +59,7 @@ def script_source(class_name):
 SCRIPT_FILES = {'deploy.py': script_source('Deploy')}
 STORAGE_REASON = 'The revision source could not be accessed. Check source storage and the runtime cache.'
 IO_REASON = 'An I/O error occurred on the server. Check the server logs for details.'
-VERIFICATION_REASON = (
-    'The stored Script File snapshot or manifest failed verification. Check the server logs for details.'
-)
+VERIFICATION_REASON = 'The stored revision failed verification. Check the server logs for details.'
 DISCOVERY_REASON = (
     'An unexpected error occurred while discovering the Scripts in this file. Check the server logs for details.'
 )
@@ -435,11 +433,28 @@ class VerdictTestCase(ValidationTestMixin, TestCase):
         self.declare('deploy.py')
         revision = self.stage({'deploy.py': b'import netaddr.absent_submodule\n'})
 
-        with self.assertRaises(ScriptFileImportError):
+        with (
+            self.assertLogs('netbox.plugins.netbox_scripts.validation', 'WARNING') as logged,
+            self.assertRaises(ScriptFileImportError),
+        ):
             validate_revision(revision, job=self.job)
 
         revision.refresh_from_db()
-        self.assertIn('netaddr.absent_submodule', revision.last_validation_failure)
+        self.assertEqual(
+            revision.last_validation_failure,
+            'The script file "deploy.py" failed to import. The module "netaddr.absent_submodule" could not be '
+            'imported. Check the Python packages installed on the server.',
+        )
+        self.assertEqual(
+            logged.output,
+            [
+                (
+                    'WARNING:netbox.plugins.netbox_scripts.validation:An import failed during validation of revision '
+                    f'{revision.pk} of Script Project {self.project.pk}, in the script file deploy.py, leaving the '
+                    'revision retryable: ModuleNotFoundError("No module named \'netaddr.absent_submodule\'")'
+                )
+            ],
+        )
 
     def test_a_recorded_reason_is_cleared_when_a_verdict_is_reached(self):
         self.declare('deploy.py')
@@ -455,6 +470,54 @@ class VerdictTestCase(ValidationTestMixin, TestCase):
         working.refresh_from_db()
         self.assertEqual(working.last_validation_failure, '')
 
+    def test_a_module_name_carrying_a_path_is_left_out_of_the_reason(self):
+        self.declare('deploy.py')
+        revision = self.stage(
+            {'deploy.py': b"raise ModuleNotFoundError('private', name='netaddr./srv/netbox/private')\n"}
+        )
+
+        with (
+            self.assertLogs('netbox.plugins.netbox_scripts.validation', 'WARNING'),
+            self.assertRaises(ScriptFileImportError),
+        ):
+            validate_revision(revision, job=self.job)
+
+        revision.refresh_from_db()
+        self.assertEqual(
+            revision.last_validation_failure,
+            'The script file "deploy.py" failed to import. Revision validation could not complete. Check the server '
+            'logs for details.',
+        )
+
+    def test_a_module_error_message_stays_on_one_line_in_the_server_log(self):
+        self.declare('deploy.py')
+        revision = self.stage(
+            {'deploy.py': b"raise ModuleNotFoundError('private\\nWARNING:forged', name='netaddr.absent_submodule')\n"}
+        )
+
+        with (
+            self.assertLogs('netbox.plugins.netbox_scripts.validation', 'WARNING') as logged,
+            self.assertRaises(ScriptFileImportError),
+        ):
+            validate_revision(revision, job=self.job)
+
+        revision.refresh_from_db()
+        self.assertEqual(
+            revision.last_validation_failure,
+            'The script file "deploy.py" failed to import. The module "netaddr.absent_submodule" could not be '
+            'imported. Check the Python packages installed on the server.',
+        )
+        self.assertEqual(
+            logged.output,
+            [
+                (
+                    'WARNING:netbox.plugins.netbox_scripts.validation:An import failed during validation of revision '
+                    f'{revision.pk} of Script Project {self.project.pk}, in the script file deploy.py, leaving the '
+                    "revision retryable: ModuleNotFoundError('private\\nWARNING:forged')"
+                )
+            ],
+        )
+
     def test_a_storage_read_failure_records_a_fixed_reason_and_logs_its_cause(self):
         self.declare('deploy.py')
         revision = self.stage(SCRIPT_FILES)
@@ -469,8 +532,84 @@ class VerdictTestCase(ValidationTestMixin, TestCase):
 
         revision.refresh_from_db()
         self.assertEqual(revision.status, RevisionStatusChoices.MATERIALIZED)
-        self.assertEqual(revision.last_validation_failure, f'StorageError: {STORAGE_REASON}')
+        self.assertEqual(revision.last_validation_failure, STORAGE_REASON)
         self.assertIs(logged.records[0].exc_info[1].__cause__, error)
+
+    def test_an_unexpected_failure_records_a_fixed_reason_and_logs_its_cause(self):
+        self.declare('deploy.py')
+        revision = self.stage(SCRIPT_FILES)
+        error = RuntimeError('/srv/netbox/private/settings.yaml')
+
+        with (
+            mock.patch.object(config, 'get_storage', side_effect=error),
+            self.assertLogs('netbox.plugins.netbox_scripts.validation', 'ERROR') as logged,
+            self.assertRaises(RuntimeError),
+        ):
+            validate_revision(revision, job=self.job)
+
+        revision.refresh_from_db()
+        self.assertEqual(revision.status, RevisionStatusChoices.MATERIALIZED)
+        self.assertEqual(
+            revision.last_validation_failure,
+            'Revision validation could not complete. Check the server logs for details.',
+        )
+        self.assertEqual(
+            [record.getMessage() for record in logged.records],
+            [f'Could not validate revision {revision.pk} of Script Project {self.project.pk}.'],
+        )
+        self.assertIs(logged.records[0].exc_info[1], error)
+
+    def test_a_missing_module_before_any_script_file_is_logged_without_one(self):
+        self.declare('deploy.py')
+        revision = self.stage(SCRIPT_FILES)
+        error = ModuleNotFoundError("No module named 'netaddr.absent_submodule'", name='netaddr.absent_submodule')
+
+        with (
+            mock.patch.object(config, 'get_storage', side_effect=error),
+            self.assertLogs('netbox.plugins.netbox_scripts.validation', 'WARNING') as logged,
+            self.assertRaises(ModuleNotFoundError),
+        ):
+            validate_revision(revision, job=self.job)
+
+        revision.refresh_from_db()
+        self.assertEqual(
+            revision.last_validation_failure,
+            'The module "netaddr.absent_submodule" could not be imported. Check the Python packages installed on the '
+            'server.',
+        )
+        self.assertEqual(
+            logged.output,
+            [
+                (
+                    'WARNING:netbox.plugins.netbox_scripts.validation:An import failed during validation of revision '
+                    f'{revision.pk} of Script Project {self.project.pk}, leaving the revision retryable: '
+                    'ModuleNotFoundError("No module named \'netaddr.absent_submodule\'")'
+                )
+            ],
+        )
+
+    def test_a_missing_module_after_the_last_script_file_is_logged_without_it(self):
+        self.declare('deploy.py')
+        revision = self.stage(SCRIPT_FILES)
+        error = ModuleNotFoundError("No module named 'netaddr.absent_submodule'", name='netaddr.absent_submodule')
+
+        with (
+            mock.patch.object(validation, 'unload_revision', side_effect=error),
+            self.assertLogs('netbox.plugins.netbox_scripts.validation', 'WARNING') as logged,
+            self.assertRaises(ModuleNotFoundError),
+        ):
+            validate_revision(revision, job=self.job)
+
+        self.assertEqual(
+            logged.output,
+            [
+                (
+                    'WARNING:netbox.plugins.netbox_scripts.validation:An import failed during validation of revision '
+                    f'{revision.pk} of Script Project {self.project.pk}, leaving the revision retryable: '
+                    'ModuleNotFoundError("No module named \'netaddr.absent_submodule\'")'
+                )
+            ],
+        )
 
     def test_a_cache_failure_records_a_fixed_reason(self):
         self.declare('deploy.py')
@@ -487,7 +626,7 @@ class VerdictTestCase(ValidationTestMixin, TestCase):
             validate_revision(revision, job=self.job)
 
         revision.refresh_from_db()
-        self.assertEqual(revision.last_validation_failure, f'LocalCacheError: {STORAGE_REASON}')
+        self.assertEqual(revision.last_validation_failure, STORAGE_REASON)
         self.assertIn(str(occupied), str(logged.records[0].exc_info[1]))
 
     def test_an_import_time_io_error_records_its_script_file_and_a_fixed_reason(self):
@@ -503,13 +642,10 @@ class VerdictTestCase(ValidationTestMixin, TestCase):
             validate_revision(revision, job=self.job)
 
         revision.refresh_from_db()
-        self.assertEqual(
-            revision.last_validation_failure,
-            f'ScriptFileImportError: The script file "deploy.py" failed to import. {IO_REASON}',
-        )
+        self.assertEqual(revision.last_validation_failure, f'The script file "deploy.py" failed to import. {IO_REASON}')
         self.assertIs(logged.records[0].exc_info[1].__cause__, error)
 
-    def test_a_stored_file_that_no_longer_matches_keeps_its_reason(self):
+    def test_a_stored_file_that_no_longer_matches_records_a_fixed_reason(self):
         self.declare('deploy.py')
         revision = self.stage(SCRIPT_FILES)
         storage = config.get_storage()
@@ -521,20 +657,20 @@ class VerdictTestCase(ValidationTestMixin, TestCase):
             validate_revision(revision, job=self.job)
 
         revision.refresh_from_db()
-        self.assertEqual(
-            revision.last_validation_failure,
-            'RevisionCorruptError: The stored file "deploy.py" does not match its manifest entry.',
-        )
+        self.assertEqual(revision.last_validation_failure, VERIFICATION_REASON)
 
     def test_a_passthrough_exception_reverts_and_escapes_unwrapped(self):
         self.declare('deploy.py')
         revision = self.stage(
             {'deploy.py': b'from rq.timeouts import JobTimeoutException\nraise JobTimeoutException()\n'}
         )
-        with self.assertRaises(JobTimeoutException):
+        with self.assertNoLogs('netbox.plugins.netbox_scripts.validation'), self.assertRaises(JobTimeoutException):
             validate_revision(revision, job=self.job, passthrough=(JobTimeoutException,))
         revision.refresh_from_db()
         self.assertEqual(revision.status, RevisionStatusChoices.MATERIALIZED)
+        self.assertEqual(
+            revision.last_validation_failure, 'Revision validation timed out. Check the server logs for details.'
+        )
 
     def test_two_classes_sharing_one_identity_across_entries_are_invalid(self):
         self.declare('first.py')
@@ -821,7 +957,7 @@ class VerdictTestCase(ValidationTestMixin, TestCase):
         revision.refresh_from_db()
         self.assertEqual(revision.status, RevisionStatusChoices.MATERIALIZED)
         self.assertIsNone(revision.validation_job_id)
-        self.assertEqual(revision.last_validation_failure, f'PermissionError: {IO_REASON}')
+        self.assertEqual(revision.last_validation_failure, IO_REASON)
         self.assertEqual(
             [record.getMessage() for record in logged.records],
             [f'Could not validate revision {revision.pk} of Script Project {self.project.pk}.'],
@@ -848,7 +984,7 @@ class VerdictTestCase(ValidationTestMixin, TestCase):
         revision.refresh_from_db()
         self.assertEqual(revision.status, RevisionStatusChoices.MATERIALIZED)
         self.assertIsNone(revision.validation_job_id)
-        self.assertEqual(revision.last_validation_failure, f'PermissionError: {IO_REASON}')
+        self.assertEqual(revision.last_validation_failure, IO_REASON)
         self.assertEqual(
             [record.getMessage() for record in logged.records],
             [f'Could not validate revision {revision.pk} of Script Project {self.project.pk}.'],
@@ -875,8 +1011,9 @@ class VerdictTestCase(ValidationTestMixin, TestCase):
 
         self.assertEqual(raised.exception.name, 'netaddr.absent_submodule')
         message = (
-            f'Project code in deploy.py failed an import during validation of revision {revision.pk} of Script '
-            f"Project {self.project.pk}, leaving the revision retryable: No module named 'netaddr.absent_submodule'"
+            f'An import failed during validation of revision {revision.pk} of Script Project {self.project.pk}, in '
+            'the script file deploy.py, leaving the revision retryable: ModuleNotFoundError("No module named '
+            "'netaddr.absent_submodule'\")"
         )
         self.assertEqual([(record.levelname, record.getMessage()) for record in logged.records], [('WARNING', message)])
         revision.refresh_from_db()
@@ -884,7 +1021,9 @@ class VerdictTestCase(ValidationTestMixin, TestCase):
         self.assertIsNone(revision.validation_job_id)
         self.assertEqual(revision.validation_errors, [])
         self.assertEqual(
-            revision.last_validation_failure, "ModuleNotFoundError: No module named 'netaddr.absent_submodule'"
+            revision.last_validation_failure,
+            'The module "netaddr.absent_submodule" could not be imported. Check the Python packages installed on the '
+            'server.',
         )
         script_file.refresh_from_db()
         self.assertEqual(script_file.discovery_status, FileDiscoveryStatusChoices.PENDING)
@@ -909,8 +1048,9 @@ class VerdictTestCase(ValidationTestMixin, TestCase):
 
         self.assertEqual(raised.exception.name, 'netaddr.absent_submodule')
         message = (
-            f'Project code in deploy.py failed an import during validation of revision {revision.pk} of Script '
-            f"Project {self.project.pk}, leaving the revision retryable: No module named 'netaddr.absent_submodule'"
+            f'An import failed during validation of revision {revision.pk} of Script Project {self.project.pk}, in '
+            'the script file deploy.py, leaving the revision retryable: ModuleNotFoundError("No module named '
+            "'netaddr.absent_submodule'\")"
         )
         self.assertEqual([(record.levelname, record.getMessage()) for record in logged.records], [('WARNING', message)])
         revision.refresh_from_db()
@@ -918,7 +1058,9 @@ class VerdictTestCase(ValidationTestMixin, TestCase):
         self.assertIsNone(revision.validation_job_id)
         self.assertEqual(revision.validation_errors, [])
         self.assertEqual(
-            revision.last_validation_failure, "ModuleNotFoundError: No module named 'netaddr.absent_submodule'"
+            revision.last_validation_failure,
+            'The module "netaddr.absent_submodule" could not be imported. Check the Python packages installed on the '
+            'server.',
         )
         script_file.refresh_from_db()
         self.assertEqual(script_file.discovery_status, FileDiscoveryStatusChoices.PENDING)
@@ -1971,7 +2113,7 @@ class RevisionValidationJobTestCase(ValidationTestMixin, TestCase):
         self.assertEqual(job.error, '')
         self.assertEqual(
             [entry['message'] for entry in job.log_entries],
-            ['Revision validation could not complete and needs another run: The stored manifest cannot be trusted.'],
+            [f'Revision validation could not complete and needs another run: {VERIFICATION_REASON}'],
         )
         self.assertEqual(revision.status, RevisionStatusChoices.MATERIALIZED)
 
@@ -2003,11 +2145,24 @@ class RevisionValidationJobTestCase(ValidationTestMixin, TestCase):
     def test_an_environment_failure_fails_the_job_and_releases_the_claim(self):
         self.declare('deploy.py')
         revision = self.stage({'deploy.py': b'import netaddr.absent_submodule\n'})
-        job = RevisionValidationJob.enqueue(immediate=True, revision_pk=revision.pk)
+
+        with self.assertLogs('netbox.plugins.netbox_scripts.validation', 'WARNING'):
+            job = RevisionValidationJob.enqueue(immediate=True, revision_pk=revision.pk)
+
         job.refresh_from_db()
-        self.assertEqual(job.status, JobStatusChoices.STATUS_FAILED)
         revision.refresh_from_db()
+        reason = (
+            'The script file "deploy.py" failed to import. The module "netaddr.absent_submodule" could not be '
+            'imported. Check the Python packages installed on the server.'
+        )
+        self.assertEqual(job.status, JobStatusChoices.STATUS_FAILED)
+        self.assertEqual(job.error, '')
         self.assertEqual(revision.status, RevisionStatusChoices.MATERIALIZED)
+        self.assertEqual(revision.last_validation_failure, reason)
+        self.assertEqual(
+            [entry['message'] for entry in job.log_entries],
+            [f'Revision validation could not complete and needs another run: {reason}'],
+        )
 
     def test_an_environment_import_failure_during_discovery_fails_the_job_and_releases_the_claim(self):
         self.declare('deploy.py')
@@ -2033,7 +2188,8 @@ class RevisionValidationJobTestCase(ValidationTestMixin, TestCase):
         self.assertIsNone(revision.validation_job_id)
         job_log = '\n'.join(entry['message'] for entry in job.log_entries)
         self.assertIn(
-            "Revision validation could not complete and needs another run: No module named 'netaddr.absent_submodule'",
+            'Revision validation could not complete and needs another run: The module "netaddr.absent_submodule" '
+            'could not be imported. Check the Python packages installed on the server.',
             job_log,
         )
         self.assertNotIn('Traceback', job_log)
@@ -2063,9 +2219,13 @@ class RevisionValidationJobTestCase(ValidationTestMixin, TestCase):
         self.assertEqual(job.status, JobStatusChoices.STATUS_FAILED)
         self.assertEqual(job.error, '')
         self.assertEqual(revision.status, RevisionStatusChoices.MATERIALIZED)
-        self.assertEqual(revision.last_validation_failure, 'ModuleNotFoundError: deploy.py')
+        reason = (
+            'The module "netaddr.absent_submodule" could not be imported. Check the Python packages installed on the '
+            'server.'
+        )
+        self.assertEqual(revision.last_validation_failure, reason)
         job_log = '\n'.join(entry['message'] for entry in job.log_entries)
-        self.assertIn('Revision validation could not complete and needs another run: deploy.py', job_log)
+        self.assertIn(f'Revision validation could not complete and needs another run: {reason}', job_log)
         for identity in (storage_key, uuid.UUID(storage_key).hex, revision.digest, str(self.cache_root), PRIVATE_ROOT):
             self.assertNotIn(identity, job_log)
 
@@ -2100,7 +2260,9 @@ class RevisionValidationJobTestCase(ValidationTestMixin, TestCase):
 
         revision.refresh_from_db()
         self.assertEqual(revision.status, RevisionStatusChoices.MATERIALIZED)
-        self.assertEqual(revision.last_validation_failure, f'JobTimeoutException: {timeout}')
+        self.assertEqual(
+            revision.last_validation_failure, 'Revision validation timed out. Check the server logs for details.'
+        )
 
     def test_a_script_import_timeout_keeps_runtime_identities_out_of_the_job(self):
         self.declare('deploy.py')
@@ -2195,7 +2357,7 @@ class RevisionValidationJobTestCase(ValidationTestMixin, TestCase):
         messages = [entry['message'] for entry in runner.job.log_entries]
         self.assertIn(
             'Revision validation could not complete and needs another run: '
-            'The script file "deploy.py" failed to import.',
+            f'The script file "deploy.py" failed to import. {IO_REASON}',
             messages,
         )
         self.assertNotIn('/srv/netbox/private', str(runner.job.log_entries))

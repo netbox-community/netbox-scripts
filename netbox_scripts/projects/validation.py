@@ -31,6 +31,7 @@ from django.core.exceptions import ValidationError
 from django.db.models import Q
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
+from rq.timeouts import JobTimeoutException
 
 from ..branching import require_safe_routing
 from ..choices import FileDiscoveryStatusChoices, RevisionStatusChoices
@@ -55,6 +56,7 @@ __all__ = (
     'classify_script_file_error',
     'storage_failure_reason',
     'validate_revision',
+    'validation_failure_reason',
 )
 
 logger = logging.getLogger('netbox.plugins.netbox_scripts.validation')
@@ -132,10 +134,7 @@ def validate_revision(revision, *, job, passthrough=()):
             error,
             error.reasons,
         )
-        reason = _(
-            'The stored Script File snapshot or manifest failed verification. Check the server logs for details.'
-        )
-        _revert_to_materialized(revision, job, str(reason))
+        _revert_to_materialized(revision, job, validation_failure_reason(error))
         raise
 
     if not entries:
@@ -153,6 +152,8 @@ def validate_revision(revision, *, job, passthrough=()):
     notes = {}
     identities = {}
     records = []
+    # The Script File a missing module is logged against, None outside the loop.
+    source_path = None
     try:
         storage = config.get_storage()
         with revision_import_session(storage_key, digest):
@@ -213,14 +214,24 @@ def validate_revision(revision, *, job, passthrough=()):
                         revision_modules=revision_modules,
                         passthrough=passthrough,
                     )
+                source_path = None
             finally:
                 unload_revision(storage_key, digest)
     except BaseException as error:
         cause = error.__cause__ if isinstance(error, ScriptFileImportError) else error
-        replacement = storage_failure_reason(cause)
-        if replacement:
+        if isinstance(cause, ModuleNotFoundError):
+            logger.warning(
+                'An import failed during validation of revision %s of Script Project %s%s, leaving the revision '
+                'retryable: %r',
+                revision.pk,
+                revision.project_id,
+                f', in the script file {source_path}' if source_path else '',
+                cause,
+            )
+        # The store logs damaged trees and the Job logs timeouts.
+        elif not isinstance(cause, (RevisionCorruptError, JobTimeoutException)):
             logger.exception('Could not validate revision %s of Script Project %s.', revision.pk, revision.project_id)
-        _revert_to_materialized(revision, job, sanitize(_failure_reason(error, replacement)))
+        _revert_to_materialized(revision, job, sanitize(validation_failure_reason(error)))
         raise
 
     # A revision serving enabled script files and publishing nothing at all cannot run, so it
@@ -350,6 +361,30 @@ def storage_failure_reason(error):
     return None
 
 
+def validation_failure_reason(error):
+    """Return the fixed reason recorded when validation cannot reach a verdict."""
+    cause = error.__cause__ if isinstance(error, ScriptFileImportError) else error
+    if isinstance(cause, RevisionCorruptError):
+        reason = str(_('The stored revision failed verification. Check the server logs for details.'))
+    elif isinstance(cause, JobTimeoutException):
+        reason = str(_('Revision validation timed out. Check the server logs for details.'))
+    elif (
+        isinstance(cause, ModuleNotFoundError)
+        and isinstance(cause.name, str)
+        and all(part.isidentifier() for part in cause.name.split('.'))
+    ):
+        reason = _(
+            'The module "{name}" could not be imported. Check the Python packages installed on the server.'
+        ).format(name=cause.name)
+    else:
+        reason = storage_failure_reason(cause) or str(
+            _('Revision validation could not complete. Check the server logs for details.')
+        )
+    if isinstance(error, ScriptFileImportError):
+        return _('The script file "{path}" failed to import. {reason}').format(path=error.detail['path'], reason=reason)
+    return reason
+
+
 def _top_level_module_names(manifest):
     """Return the top-level module names a revision's own tree makes importable."""
     names = set()
@@ -383,14 +418,6 @@ def _project_code_boundary(failure, *, revision, source_path, revision_prefix, r
                 classify_script_file_error(failure, revision_prefix=revision_prefix, revision_modules=revision_modules)
                 == 'environment'
             ):
-                logger.warning(
-                    'Project code in %s failed an import during validation of revision %s of Script Project %s, '
-                    'leaving the revision retryable: %s',
-                    source_path,
-                    revision.pk,
-                    revision.project_id,
-                    error,
-                )
                 raise
         logger.exception(
             'Project code in %s raised during validation of revision %s of Script Project %s.',
@@ -507,17 +534,6 @@ def _finalize(revision, job, status, validation_errors, discovered_scripts):
         validation_job=job,
     ).update(status=status, validation_errors=validation_errors, discovered_scripts=discovered_scripts)
     return bool(updated)
-
-
-def _failure_reason(error, replacement=None):
-    """Return one failure as the text an operator can act on, with replacement standing in for the cause's text."""
-    if replacement and not isinstance(error, ScriptFileImportError):
-        return f'{type(error).__name__}: {replacement}'
-    # ScriptFileImportError's own message names the script file, and its structured record carries
-    # the underlying failure, which is the part naming what is actually missing.
-    detail = getattr(error, 'detail', None)
-    inner = replacement or (detail.get('message') if isinstance(detail, dict) else None)
-    return f'{type(error).__name__}: {error} {inner}'.strip() if inner else f'{type(error).__name__}: {error}'
 
 
 def _revert_to_materialized(revision, job, reason):

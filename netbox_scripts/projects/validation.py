@@ -179,7 +179,6 @@ def validate_revision(revision, *, job, passthrough=()):
                             ),
                             revision=revision,
                             source_path=source_path,
-                            revision_prefix=revision_prefix,
                             revision_modules=revision_modules,
                             passthrough=passthrough,
                         ):
@@ -191,9 +190,7 @@ def validate_revision(revision, *, job, passthrough=()):
                         outcomes[source_path] = _content_failure(failures, sanitize, source_path, error)
                         continue
                     except ScriptFileImportError as error:
-                        classification = classify_script_file_error(
-                            error, revision_prefix=revision_prefix, revision_modules=revision_modules
-                        )
+                        classification = classify_script_file_error(error, revision_modules=revision_modules)
                         if classification != 'content':
                             raise
                         outcomes[source_path] = _content_failure(failures, sanitize, source_path, error)
@@ -210,7 +207,6 @@ def validate_revision(revision, *, job, passthrough=()):
                         entry,
                         found,
                         revision=revision,
-                        revision_prefix=revision_prefix,
                         revision_modules=revision_modules,
                         passthrough=passthrough,
                     )
@@ -256,20 +252,19 @@ def validate_revision(revision, *, job, passthrough=()):
     return revision
 
 
-def classify_script_file_error(error, *, revision_prefix, revision_modules=frozenset()):
+def classify_script_file_error(error, *, revision_modules=frozenset()):
     """
     Return 'content' or 'environment' for one wrapped script file import failure.
 
     The loader chains the original exception, so the cause is what gets judged. Content
-    means the revision itself can never import: bad syntax, a reference to a revision
-    module that does not exist, or project code raising an exception such as RuntimeError
-    or SystemExit at import time. Environment means the process could not give the
-    revision a fair try, and the test for it is whether a later run on a repaired host
-    could reach a different answer: backend or cache trouble, host I/O failure, or a name
-    this interpreter can resolve whose import still failed. An OSError counts as host I/O
-    even when project code raised it. A name it cannot resolve at all fails the same way
-    on every retry, so it is content. A missing cause is the loader's own
-    manifest-membership refusal, which is content by construction.
+    failures originate from revision code, such as invalid syntax, a missing module in the
+    private runtime namespace, or an exception raised by Project code. Environment means
+    the process could not give the revision a fair try, and the test for it is whether a
+    later run on a repaired host could reach a different answer: backend or cache trouble,
+    host I/O failure, or a name this interpreter can resolve whose import still failed. An
+    OSError counts as host I/O even when project code raised it. A name it cannot resolve
+    at all fails the same way on every retry, so it is content. A missing cause is the
+    loader's own manifest-membership refusal, which is content by construction.
 
     revision_modules names the top-level modules the revision's own tree ships, which is what
     separates an author's absolute import of their own helper from a distribution this host
@@ -285,11 +280,10 @@ def classify_script_file_error(error, *, revision_prefix, revision_modules=froze
         # import is content: an author's typo, or the compat tier refusing a legacy import.
         if not isinstance(cause, ModuleNotFoundError):
             return 'content'
-        # A relative import of a module the revision does not ship resolves to a private name.
-        name = cause.name or ''
-        if name == revision_prefix or name.startswith(f'{revision_prefix}.'):
+        # Missing private runtime modules are content failures, even above the revision root.
+        top = (cause.name or '').split('.')[0]
+        if top == PRIVATE_ROOT:
             return 'content'
-        top = name.split('.')[0]
         # "import helpers" where the revision ships helpers.py, rather than "from . import".
         if top in revision_modules:
             return 'content'
@@ -313,9 +307,10 @@ def build_error_sanitizer(storage_key, digest):
     """
     Return a callable that strips one revision's runtime identities out of text.
 
-    Module references are rewritten relative to the project, and runtime and storage
-    identities are replaced with placeholders. Cache path and standalone digest
-    redaction are skipped if a safe cache path cannot be derived.
+    Module references within the revision are rewritten relative to its root.
+    References outside it, along with runtime and storage identities, are
+    replaced with placeholders. Cache path and standalone digest redaction
+    are skipped if a safe cache path cannot be derived.
     """
     revision_prefix = revision_module_name(storage_key, digest)
     project_name = project_module_name(storage_key)
@@ -331,9 +326,8 @@ def build_error_sanitizer(storage_key, digest):
         *cache_replacements,
         (f'{revision_prefix}.', ''),
         (revision_prefix, '<revision>'),
-        (f'{project_name}.', ''),
-        (project_name, '<project>'),
-        (PRIVATE_ROOT, '<runtime>'),
+        (project_name, '<outside revision>'),
+        (PRIVATE_ROOT, '<outside revision>'),
         (str(storage_key), '<storage>'),
         (uuid.UUID(str(storage_key)).hex, '<storage>'),
         *digest_replacements,
@@ -399,7 +393,7 @@ def _top_level_module_names(manifest):
 
 
 @contextmanager
-def _project_code_boundary(failure, *, revision, source_path, revision_prefix, revision_modules, passthrough=()):
+def _project_code_boundary(failure, *, revision, source_path, revision_modules, passthrough=()):
     """
     Raise failure in place of whatever Project code raises after import, logging the original.
 
@@ -414,10 +408,7 @@ def _project_code_boundary(failure, *, revision, source_path, revision_prefix, r
         # classify_script_file_error() reads the chained cause and assumes a str name, which Python does not enforce.
         if isinstance(error, ModuleNotFoundError) and isinstance(error.name, str):
             failure.__cause__ = error
-            if (
-                classify_script_file_error(failure, revision_prefix=revision_prefix, revision_modules=revision_modules)
-                == 'environment'
-            ):
+            if classify_script_file_error(failure, revision_modules=revision_modules) == 'environment':
                 raise
         logger.exception(
             'Project code in %s raised during validation of revision %s of Script Project %s.',
@@ -460,7 +451,6 @@ def _collect_publications(
     found,
     *,
     revision,
-    revision_prefix,
     revision_modules,
     passthrough=(),
 ):
@@ -505,7 +495,6 @@ def _collect_publications(
                 ),
                 revision=revision,
                 source_path=source_path,
-                revision_prefix=revision_prefix,
                 revision_modules=revision_modules,
                 passthrough=passthrough,
             ):

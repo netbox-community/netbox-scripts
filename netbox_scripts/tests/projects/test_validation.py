@@ -37,7 +37,7 @@ from netbox_scripts.runtime.exceptions import (
     LocalCacheError,
     ScriptFileImportError,
 )
-from netbox_scripts.runtime.naming import PRIVATE_ROOT, revision_module_name
+from netbox_scripts.runtime.naming import PRIVATE_ROOT, project_module_name, revision_module_name
 from netbox_scripts.storage import config, service
 from netbox_scripts.storage.exceptions import (
     ActivationError,
@@ -365,6 +365,66 @@ class VerdictTestCase(ValidationTestMixin, TestCase):
         revision = self.stage({'deploy.py': b'from .helpers import tool\n'})
         result = validate_revision(revision, job=self.job)
         self.assertEqual(result.status, RevisionStatusChoices.INVALID)
+
+    def test_a_relative_import_above_the_project_root_is_an_invalid_verdict(self):
+        script_file = self.declare('deploy.py')
+        revision = self.stage({'deploy.py': b'from ..helpers import tool\n'})
+
+        result = validate_revision(revision, job=self.job)
+
+        self.assertEqual(result.status, RevisionStatusChoices.INVALID)
+        self.assertEqual(result.last_validation_failure, '')
+        (record,) = result.validation_errors
+        self.assertEqual(record['code'], 'script_file_import_failed')
+        self.assertEqual(record['message'], "No module named '<outside revision>.helpers'")
+        script_file.refresh_from_db()
+        self.assertEqual(script_file.discovery_status, FileDiscoveryStatusChoices.FAILED)
+        self.assertEqual(script_file.discovery_error, record['message'])
+
+    def test_a_relative_import_two_levels_above_the_project_root_is_an_invalid_verdict(self):
+        script_file = self.declare('deploy.py')
+        revision = self.stage({'deploy.py': b'from ...helpers import tool\n'})
+
+        result = validate_revision(revision, job=self.job)
+
+        self.assertEqual(result.status, RevisionStatusChoices.INVALID)
+        self.assertEqual(result.last_validation_failure, '')
+        (record,) = result.validation_errors
+        self.assertEqual(record['code'], 'script_file_import_failed')
+        self.assertEqual(record['message'], "No module named '<outside revision>.helpers'")
+        script_file.refresh_from_db()
+        self.assertEqual(script_file.discovery_status, FileDiscoveryStatusChoices.FAILED)
+        self.assertEqual(script_file.discovery_error, record['message'])
+
+    def test_a_from_list_import_above_the_project_root_is_an_invalid_verdict(self):
+        script_file = self.declare('deploy.py')
+        revision = self.stage({'deploy.py': b'from .. import helpers\n'})
+
+        result = validate_revision(revision, job=self.job)
+
+        self.assertEqual(result.status, RevisionStatusChoices.INVALID)
+        self.assertEqual(result.last_validation_failure, '')
+        (record,) = result.validation_errors
+        self.assertEqual(record['code'], 'script_file_import_failed')
+        self.assertEqual(record['message'], "cannot import name 'helpers' from '<outside revision>' (unknown location)")
+        script_file.refresh_from_db()
+        self.assertEqual(script_file.discovery_status, FileDiscoveryStatusChoices.FAILED)
+        self.assertEqual(script_file.discovery_error, record['message'])
+
+    def test_a_from_list_import_two_levels_above_the_project_root_is_an_invalid_verdict(self):
+        script_file = self.declare('deploy.py')
+        revision = self.stage({'deploy.py': b'from ... import helpers\n'})
+
+        result = validate_revision(revision, job=self.job)
+
+        self.assertEqual(result.status, RevisionStatusChoices.INVALID)
+        self.assertEqual(result.last_validation_failure, '')
+        (record,) = result.validation_errors
+        self.assertEqual(record['code'], 'script_file_import_failed')
+        self.assertEqual(record['message'], "cannot import name 'helpers' from '<outside revision>' (unknown location)")
+        script_file.refresh_from_db()
+        self.assertEqual(script_file.discovery_status, FileDiscoveryStatusChoices.FAILED)
+        self.assertEqual(script_file.discovery_error, record['message'])
 
     def test_a_missing_from_list_name_is_an_invalid_verdict(self):
         self.declare('deploy.py')
@@ -1140,6 +1200,25 @@ class VerdictTestCase(ValidationTestMixin, TestCase):
         self.assertEqual([record['code'] for record in result.validation_errors], ['script_inspection_failed'])
         self.assertEqual(logged.records[0].exc_info[1].name, 'json.absent')
 
+    def test_a_relative_import_above_the_project_root_during_discovery_is_an_invalid_verdict(self):
+        self.declare('deploy.py')
+        source = (
+            b'from netbox_scripts.scripts import Script\n\n\n'
+            b'class Deploy(Script):\n'
+            b'    pass\n\n\n'
+            b'class Order(list):\n'
+            b'    def __iter__(self):\n'
+            b'        from ..helpers import tool\n\n\n'
+            b'script_order = Order()\n'
+        )
+
+        with self.assertLogs('netbox.plugins.netbox_scripts.validation', 'ERROR') as logged:
+            result = validate_revision(self.stage({'deploy.py': source}), job=self.job)
+
+        self.assertEqual(result.status, RevisionStatusChoices.INVALID)
+        self.assertEqual([record['code'] for record in result.validation_errors], ['script_discovery_failed'])
+        self.assertEqual(logged.records[0].exc_info[1].name, f'{project_module_name(self.project.storage_key)}.helpers')
+
     def test_an_import_failure_with_a_non_string_name_during_discovery_is_an_invalid_verdict(self):
         self.declare('deploy.py')
         source = (
@@ -1631,37 +1710,37 @@ class ClassificationTestCase(TestCase):
         for cause, expected in cases:
             with self.subTest(cause=type(cause).__name__ if cause else 'None'):
                 error = self.wrap(cause)
-                self.assertEqual(classify_script_file_error(error, revision_prefix=self.PREFIX), expected)
+                self.assertEqual(classify_script_file_error(error), expected)
 
     def test_a_missing_name_in_an_installed_module_is_content(self):
         # from dcim.models import Devices. The module is there, the name is not, so the author
         # gets an invalid revision naming the typo instead of a failed job with no verdict.
         error = self.wrap(ImportError("cannot import name 'Devices' from 'dcim.models'", name='dcim.models'))
-        self.assertEqual(classify_script_file_error(error, revision_prefix=self.PREFIX), 'content')
+        self.assertEqual(classify_script_file_error(error), 'content')
 
     def test_a_distribution_this_host_does_not_have_is_content(self):
         # No run on this host can resolve the name, so a verdict naming it is what an operator
         # can act on.
         error = self.wrap(ModuleNotFoundError("No module named 'netaddr_absent'", name='netaddr_absent'))
-        self.assertEqual(classify_script_file_error(error, revision_prefix=self.PREFIX), 'content')
+        self.assertEqual(classify_script_file_error(error), 'content')
 
     def test_a_missing_submodule_of_an_installed_distribution_is_environment(self):
         # The host has netaddr, so a later run on a repaired host could answer differently.
         error = self.wrap(ModuleNotFoundError("No module named 'netaddr.absent'", name='netaddr.absent'))
-        self.assertEqual(classify_script_file_error(error, revision_prefix=self.PREFIX), 'environment')
+        self.assertEqual(classify_script_file_error(error), 'environment')
 
     def test_a_refused_legacy_import_is_content(self):
         # The compat tier raises a plain ImportError once the host drops a legacy name, and it
         # carries no name the prefix logic could match. Content is what records a verdict.
         error = self.wrap(ImportError('"extras.scripts" is no longer part of NetBox.', name='extras.scripts'))
-        self.assertEqual(classify_script_file_error(error, revision_prefix=self.PREFIX), 'content')
+        self.assertEqual(classify_script_file_error(error), 'content')
 
     def test_an_absolute_import_of_the_revisions_own_module_is_content(self):
         # "import helpers" instead of "from . import helpers" raises without the revision
         # prefix, so the manifest is what says the author meant their own file.
         error = self.wrap(ModuleNotFoundError('missing', name='helpers'))
         self.assertEqual(
-            classify_script_file_error(error, revision_prefix=self.PREFIX, revision_modules={'helpers'}),
+            classify_script_file_error(error, revision_modules={'helpers'}),
             'content',
         )
 
@@ -1670,18 +1749,18 @@ class ClassificationTestCase(TestCase):
         # revision_modules changes the answer, since an unresolvable name is content regardless.
         error = self.wrap(ModuleNotFoundError('missing', name='json'))
         self.assertEqual(
-            classify_script_file_error(error, revision_prefix=self.PREFIX, revision_modules={'json'}),
+            classify_script_file_error(error, revision_modules={'json'}),
             'content',
         )
         self.assertEqual(
-            classify_script_file_error(error, revision_prefix=self.PREFIX, revision_modules={'other'}),
+            classify_script_file_error(error, revision_modules={'other'}),
             'environment',
         )
 
     def test_a_submodule_of_the_revisions_own_package_is_content(self):
         error = self.wrap(ModuleNotFoundError('missing', name='pkg.absent'))
         self.assertEqual(
-            classify_script_file_error(error, revision_prefix=self.PREFIX, revision_modules={'pkg'}),
+            classify_script_file_error(error, revision_modules={'pkg'}),
             'content',
         )
 

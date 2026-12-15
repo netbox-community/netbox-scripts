@@ -995,11 +995,11 @@ class MigrationTriggerTestCase(ObjectPermissionTestMixin, TestCase):
         """Return a run holding a real frozen map with activation recorded, as a fence leaves it."""
         run = self.open_run(MigrationStateChoices.CUTOVER)
         self.legacy_module()
-        run.record_journal(mapping=mapping.build_map())
         # The fence refuses unless every mapped Project was staged, so one that crossed leaves
         # the rows behind, serving nothing until an activation succeeds.
-        for key in mapping.project_keys(run.journal['mapping']):
+        for key in mapping.project_keys(mapping.build_map()):
             ScriptProject.objects.create(name=key, key=key, source_type=ProjectSourceTypeChoices.UPLOAD)
+        run.record_journal(mapping=mapping.build_map())
         run.record_step(cutover.STEP, counts={})
         run.record_step(cutover.ACTIVATE_STEP, projects=[])
         return run

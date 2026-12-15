@@ -246,6 +246,19 @@ class CleanupDeletionTestCase(CleanupMixin, TestCase):
         self.assertTrue(ScriptModule.objects.filter(pk=self.synced.pk).exists())
         self.assertTrue(any('Job history of its own' in warning for warning in warnings))
 
+    def test_projects_recreated_under_deleted_projects_keys_do_not_hold_their_modules(self):
+        run = self.repointed()
+        for project in ScriptProject.objects.all():
+            self.recreate_project(project)
+
+        counts = cleanup.retire_legacy(run)
+
+        self.assertEqual(counts['unserved'], 0)
+        self.assertEqual(counts['blocked'], 0)
+        self.assertFalse(ScriptModule.objects.exists())
+        run.refresh_from_db()
+        self.assertEqual(run.state, MigrationStateChoices.MIGRATED)
+
     def test_the_plugin_still_serves_what_the_built_in_feature_did(self):
         run = self.repointed()
         script = self.plugin_script()

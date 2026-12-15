@@ -11,8 +11,9 @@ from rq.job import Job as RQJob
 from core.choices import JobStatusChoices
 from core.models import Job
 from extras.models import EventRule, Script, ScriptModule
+from netbox_scripts.choices import RevisionStatusChoices
 from netbox_scripts.migration import cleanup, mapping, plan, references, verification
-from netbox_scripts.models import MigrationRun, NetBoxScript, ScriptProject
+from netbox_scripts.models import MigrationRun, NetBoxScript, ScriptProject, ScriptProjectRevision
 from netbox_scripts.tests.migration.test_cleanup import CleanupMixin
 from netbox_scripts.tests.migration.test_staging import LEGACY_SCRIPT
 from users.models import ObjectPermission
@@ -183,6 +184,21 @@ class VerificationFailureTestCase(VerificationMixin, TestCase):
 
         self.assertEqual(check['level'], plan.BLOCKING)
         self.assertIn(project.key, str(check['message']))
+
+    def test_projects_recreated_under_migrated_keys_block_the_modules_check(self):
+        run = self.repoint_all()
+        for project in ScriptProject.objects.all():
+            replacement = self.recreate_project(project)
+            replacement.active_revision = ScriptProjectRevision.objects.create(
+                project=replacement, digest='a' * 64, status=RevisionStatusChoices.ACTIVE
+            )
+            replacement.save(update_fields=('active_revision',))
+
+        check = self.named(verification.verify(run), verification.MODULES)
+
+        self.assertEqual(check['level'], plan.BLOCKING)
+        for key in ScriptProject.objects.values_list('key', flat=True):
+            self.assertIn(key, str(check['message']))
 
     def test_a_module_with_no_plugin_identity_blocks_the_modules_check(self):
         # build_map records these under 'unmapped', which until now nothing read.
@@ -519,6 +535,18 @@ class VerificationAfterCleanupTestCase(VerificationMixin, TestCase):
 
         self.assertEqual(check['level'], plan.READY)
         self.assertIn('2', str(check['message']))
+
+    def test_a_project_recreated_after_cleanup_does_not_count_as_publishing(self):
+        run = self.repoint_all()
+        cleanup.retire_legacy(run)
+        run.refresh_from_db()
+        replacement = self.recreate_project(ScriptProject.objects.get(key__startswith='automation'))
+        NetBoxScript.objects.create(project=replacement, module_path='deploy', class_name='Deploy')
+
+        check = self.named(verification.verify(run), verification.SCRIPTS)
+
+        self.assertEqual(check['level'], plan.BLOCKING)
+        self.assertIn(replacement.key, str(check['message']))
 
     def test_a_migrated_helper_project_is_not_reported_as_barren(self):
         # It was never expected to publish: the map records no script for it, and staging

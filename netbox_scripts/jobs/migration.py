@@ -13,7 +13,7 @@ from netbox.jobs import JobRunner
 from .. import branching
 from ..choices import MigrationStateChoices, RevisionStatusChoices
 from ..constants import PENDING_VERDICT_REVISION_STATUSES
-from ..models import MigrationRun, NetBoxScript, ScriptProject
+from ..models import MigrationRun, NetBoxScript
 from ..models.migration import migration_lock
 
 logger = logging.getLogger('netbox.plugins.netbox_scripts.jobs')
@@ -249,7 +249,7 @@ class MigrationActivationJob(JobRunner):
     @migration_lock()
     def run(self, **kwargs):
         """Activate every staged Project, reporting each outcome rather than stopping at the first."""
-        from ..migration import cutover
+        from ..migration import cutover, mapping
 
         # Enqueue-time safety does not carry, the job may run much later on another pod.
         if reason := branching.unsafe_routing_reason():
@@ -270,12 +270,10 @@ class MigrationActivationJob(JobRunner):
                     project_key=result['project_key'], outcome=result['outcome'].rstrip('.')
                 )
             )
-        keys = [result['project_key'] for result in results]
         # One read of the rows that still exist, since a Project can be deleted while the pass runs.
-        counts = ScriptProject.objects.filter(key__in=keys).aggregate(
-            total=Count('pk'), serving=Count('active_revision_id')
-        )
-        published = NetBoxScript.objects.filter(project__key__in=keys).count()
+        projects = mapping.mapped_projects(mapping.recorded(run))
+        counts = projects.aggregate(total=Count('pk'), serving=Count('active_revision_id'))
+        published = NetBoxScript.objects.filter(project__in=projects).count()
         self.logger.info(
             _(
                 '{serving} of {total} Script Project(s) are serving a revision, '

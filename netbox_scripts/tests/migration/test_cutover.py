@@ -795,6 +795,23 @@ class CutoverTestCase(RQQueueTestMixin, TestCase):
 
         self.assertEqual([entry['job_pk'] for entry in self.migration.journal['schedules']], [job.pk])
 
+    def test_a_second_capture_keeps_the_storage_keys_the_first_recorded(self):
+        cutover._capture(self.migration)
+        staged = ScriptProject.objects.get()
+        staged.delete()
+        ScriptProject.objects.create(
+            name='Recreated',
+            key=staged.key,
+            source_type=ProjectSourceTypeChoices.DATA_SOURCE,
+            data_source=self.source,
+            data_path=staged.data_path,
+        )
+
+        cutover._capture(self.migration)
+
+        self.migration.refresh_from_db()
+        self.assertEqual(self.migration.journal['mapping']['storage_keys'], {staged.key: str(staged.storage_key)})
+
     def test_a_job_that_starts_after_the_capture_leaves_the_step_open(self):
         # The window the fence could not see: the up-front running check passes, then a worker
         # takes the occurrence before the closures reach it.
@@ -1321,6 +1338,17 @@ class CutoverServabilityTestCase(LegacySourceMixin, TestCase):
 
         self.assertEqual(cutover.projects_not_serving(self.migration), [])
 
+    def test_projects_recreated_after_the_fence_do_not_hold_the_serving_gate(self):
+        self.stage_and_validate()
+        cutover.enter_cutover(self.migration)
+        self.migration.refresh_from_db()
+        cutover.activate_staged(self.migration)
+
+        for project in ScriptProject.objects.all():
+            self.recreate_project(project)
+
+        self.assertEqual(cutover.projects_not_serving(self.migration), [])
+
     def test_a_project_that_exists_and_serves_nothing_still_holds_the_gate(self):
         # The narrowing above must not swallow the case the gate exists for.
         self.stage_and_validate()
@@ -1507,4 +1535,15 @@ class CutoverServabilityTestCase(LegacySourceMixin, TestCase):
         results = cutover.activate_staged(self.migration)
 
         self.assertTrue(self.migration.step_done(cutover.STEP))
+        self.assertEqual(sorted(result['outcome'] for result in results), ['activated', 'activated'])
+
+    def test_a_map_recorded_without_storage_keys_still_resolves_by_key(self):
+        self.stage_and_validate()
+        cutover.enter_cutover(self.migration)
+        self.migration.journal['mapping'].pop('storage_keys')
+        MigrationRun.objects.filter(pk=self.migration.pk).update(journal=self.migration.journal)
+        self.migration.refresh_from_db()
+
+        results = cutover.activate_staged(self.migration)
+
         self.assertEqual(sorted(result['outcome'] for result in results), ['activated', 'activated'])

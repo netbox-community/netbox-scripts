@@ -158,6 +158,45 @@ class ResolveScriptsTestCase(TestCase):
         self.assertEqual(resolved, {})
         self.assertEqual(len(unresolved), 2)
 
+    def test_every_mapped_project_resolves_in_one_query(self):
+        modules = [
+            legacy(1, 'deploy.py', scripts=[(11, 'Deploy')]),
+            legacy(2, 'audit.py', scripts=[(12, 'Audit')]),
+        ]
+        for entry in mapping.build_map(modules)['scripts']:
+            project = ScriptProject.objects.create(
+                name=entry['project_key'], key=entry['project_key'], source_type=ProjectSourceTypeChoices.UPLOAD
+            )
+            NetBoxScript.objects.create(
+                project=project, module_path=entry['module_path'], class_name=entry['class_name']
+            )
+        plugin_map = mapping.build_map(modules, resolve_existing=True)
+
+        with self.assertNumQueries(1):
+            resolved, unresolved = mapping.resolve_scripts(plugin_map)
+
+        self.assertEqual(sorted(resolved), [11, 12])
+        self.assertEqual(unresolved, [])
+
+    def test_the_same_class_in_two_projects_resolves_to_each_projects_own_row(self):
+        modules = [
+            legacy(1, 'deploy.py', scripts=[(11, 'Deploy')]),
+            legacy(2, 'deploy.py', scripts=[(12, 'Deploy')]),
+        ]
+        rows = {}
+        for entry in mapping.build_map(modules)['scripts']:
+            project = ScriptProject.objects.create(
+                name=entry['project_key'], key=entry['project_key'], source_type=ProjectSourceTypeChoices.UPLOAD
+            )
+            rows[entry['legacy_pk']] = NetBoxScript.objects.create(
+                project=project, module_path='deploy', class_name='Deploy'
+            )
+
+        resolved, unresolved = mapping.resolve_scripts(mapping.build_map(modules, resolve_existing=True))
+
+        self.assertEqual(resolved, rows)
+        self.assertEqual(unresolved, [])
+
 
 class ReusedProjectMappingTestCase(TestCase):
     def test_the_map_names_the_existing_project_not_the_proposal_key(self):
@@ -175,3 +214,18 @@ class ReusedProjectMappingTestCase(TestCase):
         result = mapping.build_map(modules, resolve_existing=True)
         self.assertEqual(result['modules'][0]['project_key'], project.key)
         self.assertEqual(result['scripts'][0]['project_key'], project.key)
+        self.assertEqual(result['storage_keys'], {project.key: str(project.storage_key)})
+
+    def test_a_project_holding_only_the_proposed_key_is_not_recorded(self):
+        source = DataSource.objects.create(name='Mapped source', type='local', source_url='file:///tmp/scripts')
+        modules = [
+            legacy(1, 'deploy.py', data_source_id=source.pk, data_path='automation/deploy.py', scripts=[(11, 'Deploy')])
+        ]
+        key = mapping.build_map(modules)['modules'][0]['project_key']
+        ScriptProject.objects.create(name='Unrelated', key=key, source_type=ProjectSourceTypeChoices.UPLOAD)
+
+        result = mapping.build_map(modules, resolve_existing=True)
+
+        self.assertEqual(result['modules'][0]['project_key'], key)
+        self.assertEqual(result['storage_keys'], {})
+        self.assertFalse(mapping.mapped_projects(result).exists())

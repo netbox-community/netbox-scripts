@@ -282,7 +282,7 @@ The blocking codes are:
 | `import_unresolvable` | Inventory cannot resolve an unconditional external import on this host. Check the dependency or use a relative import for a Project-local helper. |
 | `project_not_manual` | A Project that staging would reuse has a non-manual activation policy. Set it to Manual before staging. |
 | `project_conflict` | An existing Project overlaps the proposed directory within the same Data Source. Resolve the overlap. |
-| `project_key_taken` | An uploaded module's proposed key is held by a Project that migration staging has no record of creating for that module, so staging and cutover refuse it. Review the conflict before staging again. |
+| `project_key_taken` | A required Project key is held by an unrelated Project. Uploaded modules require a Project created by migration staging for that module. Data Source modules require a Project holding the proposed directory on the same Data Source. Staging and cutover refuse it. Review the conflict before staging again. |
 
 The import check excludes imports under supported `TYPE_CHECKING` or
 always-false guards, imports inside functions and imports handled by
@@ -323,6 +323,11 @@ Project-local Python helpers.
 Staging creates or reuses each proposed Project and stages its source. New
 Projects use **Manual** activation. Reused Projects must also have that policy.
 Staging itself does not activate a revision.
+
+Staging reuses the Project that holds a proposed Data Source directory,
+whatever its key. If no Project holds the directory, staging creates one under
+the proposed key, so any other Project holding that key blocks staging as
+`project_key_taken`.
 
 Staging records the identity of each uploaded module's Project it creates in
 the migration run's journal, so the same or a later migration run can reuse it.
@@ -407,8 +412,9 @@ Cutover refuses if staging has not run, the migration state does not allow it,
 built-in Custom Script Jobs are running or the worker check fails. Every mapped
 Project must exist and either serve a revision or have a `valid` revision
 available. An uploaded module's Project counts only if migration staging
-created it for that module. A pending or invalid newest revision does not block
-a Project that already has a usable one. A revision left `validating` by a
+created it for that module. A Data Source directory's Project counts only if
+it holds that directory. A pending or invalid newest revision does not block a
+Project that already has a usable one. A revision left `validating` by a
 worker that stopped is validated again by the next staging pass once its
 30-minute lease has expired.
 

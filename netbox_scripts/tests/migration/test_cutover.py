@@ -23,7 +23,7 @@ from netbox_scripts.choices import MigrationStateChoices, ProjectSourceTypeChoic
 from netbox_scripts.jobs import MigrationCutoverJob
 from netbox_scripts.migration import cutover, mapping, plan, staging
 from netbox_scripts.migration import source as legacy_source
-from netbox_scripts.models import MigrationRun, ScriptProjectRevision
+from netbox_scripts.models import MigrationRun, ScriptProject, ScriptProjectRevision
 from netbox_scripts.projects import activation
 from netbox_scripts.tests.migration.test_staging import LEGACY_SCRIPT as SYNCED_SCRIPT
 from netbox_scripts.tests.migration.test_staging import LegacySourceMixin
@@ -1383,6 +1383,81 @@ class CutoverServabilityTestCase(LegacySourceMixin, TestCase):
 
         self.assertEqual(proposals, ['aaa', 'provision'])
         self.assertIn('because another Project holds its key', blocked.get('shared-key', ''))
+
+    def test_an_unrelated_project_holding_a_data_source_key_stops_the_fence(self):
+        project = self.unrelated_data_source_key_holder()
+        ScriptProjectRevision.objects.create(project=project, digest='a' * 64, status=RevisionStatusChoices.VALID)
+        self.stage_all()
+
+        blocked = {entry['project_key']: entry['reason'] for entry in cutover.unservable_projects(self.migration)}
+
+        self.assertIn('because another Project holds its key', blocked.get(project.key, ''))
+
+    def test_a_project_on_another_data_source_holding_the_key_stops_the_fence(self):
+        other = DataSource.objects.create(name='Other', type='local', source_url='file:///tmp/other')
+        project = self.unrelated_data_source_key_holder(
+            source_type=ProjectSourceTypeChoices.DATA_SOURCE, data_source=other, data_path='automation'
+        )
+        ScriptProjectRevision.objects.create(project=project, digest='a' * 64, status=RevisionStatusChoices.VALID)
+        self.stage_all()
+
+        blocked = {entry['project_key']: entry['reason'] for entry in cutover.unservable_projects(self.migration)}
+
+        self.assertIn('because another Project holds its key', blocked.get(project.key, ''))
+
+    def test_a_staged_project_moved_to_another_directory_stops_the_fence(self):
+        self.stage_and_validate()
+        project = self.project_for(ProjectSourceTypeChoices.DATA_SOURCE)
+        ScriptProject.objects.filter(pk=project.pk).update(data_path='elsewhere')
+
+        with self.assertRaises(cutover.CutoverRefused) as caught:
+            cutover.enter_cutover(self.migration)
+
+        self.assertIn(
+            f'{project.key} has not been staged, because another Project holds its key', str(caught.exception)
+        )
+        self.migration.refresh_from_db()
+        self.assertIsNone(mapping.recorded(self.migration))
+
+    def test_a_project_holding_the_directory_crosses_under_its_own_key(self):
+        ScriptProject.objects.create(
+            name='Existing automation',
+            key='existing-automation',
+            source_type=ProjectSourceTypeChoices.DATA_SOURCE,
+            data_source=self.data_source,
+            data_path='automation',
+        )
+        self.unrelated_data_source_key_holder()
+        self.stage_and_validate()
+
+        self.assertEqual(cutover.unservable_projects(self.migration), [])
+
+    def test_a_directory_held_under_another_proposals_key_crosses(self):
+        audit = self.legacy_synced_module('reporting/audit.py', SYNCED_SCRIPT)
+        proposals = plan.group(legacy_source.legacy_modules())
+        automation = ScriptProject.objects.create(
+            name='Automation',
+            key=next(item.key for item in proposals if item.data_path == 'reporting'),
+            source_type=ProjectSourceTypeChoices.DATA_SOURCE,
+            data_source=self.data_source,
+            data_path='automation',
+        )
+        reporting = ScriptProject.objects.create(
+            name='Reporting',
+            key='reporting',
+            source_type=ProjectSourceTypeChoices.DATA_SOURCE,
+            data_source=self.data_source,
+            data_path='reporting',
+        )
+        self.stage_and_validate()
+
+        cutover.enter_cutover(self.migration)
+
+        self.migration.refresh_from_db()
+        self.assertTrue(self.migration.step_done(cutover.STEP))
+        keys = {entry['legacy_pk']: entry['project_key'] for entry in mapping.recorded(self.migration)['modules']}
+        self.assertEqual(keys[self.synced.pk], automation.key)
+        self.assertEqual(keys[audit.pk], reporting.key)
 
     def test_the_fence_crosses_once_every_project_can_be_served(self):
         self.stage_and_validate()

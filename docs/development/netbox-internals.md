@@ -237,15 +237,17 @@ skipping `event_tracking` for dry runs and treating its startup failure as fatal
 Parameters for those choices, or a documented composition interface, would
 remove the local loop.
 
-**Job data before execution.** `Job.enqueue()` has no argument for setting the
-new Job row's `data`. With `immediate=True`, it also invokes the handler before
-returning. The plugin therefore creates the immediate Job itself so revision
-provenance exists before execution. On NetBox v4.8 and later, that Job also
-records the source and system classification `JobRunner.enqueue()` would
-resolve. A row-data argument or a documented post-save, pre-handler hook would
-remove that duplication. `JobRunner.source` and the two Job fields stay out of
-the table until v4.8 is the minimum supported version, because the canary test
-checks every row on each NetBox the suite runs against.
+**Job data before execution.** Before NetBox v4.8, `Job.enqueue()` has no
+argument for setting the new Job row's `data`. With `immediate=True`, it also
+invokes the handler before returning. The plugin therefore creates the immediate
+Job itself so revision provenance exists before execution. On NetBox v4.8 and
+later, that Job also records the source and system classification
+`JobRunner.enqueue()` would resolve. A row-data argument or a documented
+post-save, pre-handler hook would remove that duplication. NetBox v4.8 adds such
+an argument, `job_data`, but the plugin keeps the duplication while it supports
+v4.7. `JobRunner.source` and the two Job fields stay out of the table until v4.8
+is the minimum supported version, because the canary test checks every row on
+each NetBox the suite runs against.
 
 **A legacy export service.** Migration needs serializable module and class
 records, content checksums, Data Source references, repository paths, source

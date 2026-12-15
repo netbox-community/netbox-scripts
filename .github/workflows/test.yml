@@ -4,11 +4,11 @@
 # PR validation: lint (pre-commit), then three jobs gated on it, so
 # expensive CI minutes are spent only on green code. The Python axis
 # lists the interpreter versions this plugin supports. The NetBox axis
-# covers the pinned NetBox ref plus the moving feature branch as a
-# canary for the next minor, which reports without blocking
-# (continue-on-error). The internals job below is the one blocking
-# check on that branch: it resolves the NetBox symbols the plugin
-# depends on and nothing else.
+# covers one pinned NetBox ref per supported minor plus the moving
+# feature branch as a canary for the next minor, which reports without
+# blocking (continue-on-error). The internals job below is the one
+# blocking check on that branch: it resolves the NetBox symbols the
+# plugin depends on and nothing else.
 #
 # Test config:
 #   The plugin's testing/configuration.py, or configuration_branching.py
@@ -88,6 +88,7 @@ jobs:
         python-version: ["3.12", "3.13", "3.14"]
         netbox-ref:
           - 'v4.7.5'
+          - 'v4.8.0-beta1'
           - 'main'
           - 'feature'
         # An axis, so the include below adds a leg rather than merging into one.

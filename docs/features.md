@@ -99,5 +99,5 @@ explain which operations produce those events.
 | A permanent `extras.scripts` layer | Legacy imports are transitional and are expected to stop working with NetBox v5.0. Move to the plugin's authoring API before that upgrade. |
 | Failed and errored runs | A run whose Script raises an exception ends as Failed. Built-in Custom Scripts report it as Errored. |
 | Downloading run output | The run result shows the output but offers no download. |
-| Script results from the Jobs tab on NetBox v4.7 | A Job opens NetBox's Job page rather than the Script result page. NetBox v4.8 adds the interface this needs. |
+| Script results from the Jobs tab | A Job opens NetBox's Job page rather than the Script result page. NetBox v4.8 adds the interface this needs, and the plugin does not use it. |
 | A Last Run column | The Scripts list has no Last Run column. |

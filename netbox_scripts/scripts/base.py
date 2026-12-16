@@ -130,7 +130,8 @@ class BaseScript:
         return self.scheduling_enabled and self.scheduling_permitted
 
     @classmethod
-    def _get_vars(cls):
+    def _get_declared_vars(cls):
+        """Return the variables declared on the class and its bases, keyed by name."""
         script_vars = {}
 
         # Walk the MRO most-derived class first. Within a class body source order is
@@ -142,6 +143,12 @@ class BaseScript:
             for name, attr in ancestor.__dict__.items():
                 if name not in script_vars and issubclass(attr.__class__, ScriptVariable):
                     script_vars[name] = attr
+
+        return script_vars
+
+    @classmethod
+    def _get_vars(cls):
+        script_vars = cls._get_declared_vars()
 
         # field_order pins the listed variables first, unlisted variables keep their order
         if not cls.field_order:

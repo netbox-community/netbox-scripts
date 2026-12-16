@@ -21,22 +21,22 @@ from netbox_scripts.models import NetBoxScript, ScriptFile, ScriptProject
 from netbox_scripts.projects.ingestion import ingest_data_source
 
 FORMS = {
-    'named.py': 'from extras.scripts import Script, StringVar\n\n\nclass Named(Script):\n    name = StringVar()\n',
-    'wildcard.py': 'from extras.scripts import *\n\n\nclass Wildcard(Script):\n    name = StringVar()\n',
+    'named.py': 'from extras.scripts import Script, StringVar\n\n\nclass Named(Script):\n    slug = StringVar()\n',
+    'wildcard.py': 'from extras.scripts import *\n\n\nclass Wildcard(Script):\n    slug = StringVar()\n',
     'aliased.py': (
-        'from extras.scripts import Script as Base, StringVar\n\n\nclass Aliased(Base):\n    name = StringVar()\n'
+        'from extras.scripts import Script as Base, StringVar\n\n\nclass Aliased(Base):\n    slug = StringVar()\n'
     ),
     'dotted.py': (
-        'import extras.scripts\n\n\nclass Dotted(extras.scripts.Script):\n    name = extras.scripts.StringVar()\n'
+        'import extras.scripts\n\n\nclass Dotted(extras.scripts.Script):\n    slug = extras.scripts.StringVar()\n'
     ),
     'dotted_alias.py': (
-        'import extras.scripts as api\n\n\nclass DottedAlias(api.Script):\n    name = api.StringVar()\n'
+        'import extras.scripts as api\n\n\nclass DottedAlias(api.Script):\n    slug = api.StringVar()\n'
     ),
     'from_package.py': (
-        'from extras import scripts\n\n\nclass FromPackage(scripts.Script):\n    name = scripts.StringVar()\n'
+        'from extras import scripts\n\n\nclass FromPackage(scripts.Script):\n    slug = scripts.StringVar()\n'
     ),
     'package_only.py': (
-        'import extras\n\n\nclass PackageOnly(extras.scripts.Script):\n    name = extras.scripts.StringVar()\n'
+        'import extras\n\n\nclass PackageOnly(extras.scripts.Script):\n    slug = extras.scripts.StringVar()\n'
     ),
     'deferred.py': (
         'def _base():\n    from extras.scripts import Script\n\n    return Script\n\n\n'

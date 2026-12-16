@@ -1,14 +1,15 @@
 import json
 
 from django.test import TestCase
+from django.utils.functional import classproperty
 
+from netbox_scripts.constants import RESERVED_VARIABLE_NAMES
 from netbox_scripts.runtime.exceptions import ScriptMetadataError
 from netbox_scripts.runtime.introspection import (
-    RESERVED_VARIABLE_NAMES,
     describe_script,
     validate_discovered_scripts,
 )
-from netbox_scripts.scripts import Script
+from netbox_scripts.scripts import BaseScript, Script
 from netbox_scripts.scripts.forms import ScriptForm
 from netbox_scripts.scripts.variables import ScriptVariable, StringVar
 from netbox_scripts.tests.runtime.test_discovery import PREFIX, discover, make_module
@@ -138,9 +139,9 @@ class DescribeScriptTestCase(TestCase):
 
 
 class RunFormValidationTestCase(TestCase):
-    def test_the_reserved_names_are_derived_from_the_run_form(self):
-        # Spelled-out names would silently stop covering a field added to the run form.
-        self.assertEqual(RESERVED_VARIABLE_NAMES, frozenset(ScriptForm.declared_fields))
+    def test_the_reserved_names_list_every_run_form_field_and_script_property(self):
+        properties = {name for name, attr in vars(BaseScript).items() if isinstance(attr, (classproperty, property))}
+        self.assertEqual(RESERVED_VARIABLE_NAMES, frozenset(ScriptForm.declared_fields) | properties)
         self.assertIn('_commit', RESERVED_VARIABLE_NAMES)
 
     def test_a_variable_shadowing_a_run_form_field_is_refused(self):
@@ -149,6 +150,28 @@ class RunFormValidationTestCase(TestCase):
             describe(module)
         self.assertEqual(captured.exception.code, 'reserved_variable_name')
         self.assertEqual(captured.exception.name, '_commit')
+
+    def test_a_variable_shadowing_a_script_property_is_refused(self):
+        properties = sorted(
+            name for name, attr in vars(BaseScript).items() if isinstance(attr, (classproperty, property))
+        )
+        for name in properties:
+            with self.subTest(name=name):
+                module = build(f'class Sync(Script):\n    {name} = StringVar()\n')
+                with self.assertRaises(ScriptMetadataError) as captured:
+                    describe(module)
+                self.assertEqual(captured.exception.code, 'reserved_variable_name')
+                self.assertEqual(captured.exception.name, name)
+
+    def test_an_inherited_variable_shadowing_a_script_property_is_refused(self):
+        module = build(
+            'class Shared(BaseScript):\n    name = StringVar()\n\nclass Sync(Shared, Script):\n    pass\n',
+            BaseScript=BaseScript,
+        )
+        with self.assertRaises(ScriptMetadataError) as captured:
+            describe(module)
+        self.assertEqual(captured.exception.code, 'reserved_variable_name')
+        self.assertEqual(captured.exception.name, 'name')
 
     def test_a_variable_django_cannot_build_a_field_from_is_refused(self):
         module = build(

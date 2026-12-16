@@ -3,13 +3,14 @@
 from django.core.exceptions import ValidationError
 from django.utils.translation import gettext_lazy as _
 
-from ..models import NetBoxScript
+from ..models import NetBoxScript, ScriptProject
 from ..utils import source_path_to_dotted_name
 from . import plan
 from . import source as legacy_source
 
 __all__ = (
     'build_map',
+    'mapped_projects',
     'project_keys',
     'recorded',
     'resolve_scripts',
@@ -22,16 +23,19 @@ def build_map(modules=None, *, resolve_existing=None):
 
     Live mapping resolves existing Projects by the same identity as staging. Supplied modules
     remain a pure preview unless resolve_existing=True is requested. Unimportable module paths
-    are reported under 'unmapped'.
+    are reported under 'unmapped'. A map that resolves existing Projects records each one's
+    storage key under 'storage_keys'.
     """
     if resolve_existing is None:
         resolve_existing = modules is None
     modules = legacy_source.legacy_modules() if modules is None else modules
     proposals = plan.group(modules)
-    keys = {}
+    keys, storage_keys = {}, {}
     for proposal in proposals:
         existing = plan.existing_project(proposal) if resolve_existing else None
         keys[proposal.key] = existing.key if existing is not None else proposal.key
+        if existing is not None:
+            storage_keys[existing.key] = str(existing.storage_key)
     proposed = {pk: project_plan for project_plan in proposals for pk in project_plan.module_pks}
     mapped, scripts, unmapped = [], [], []
     for module in modules:
@@ -64,7 +68,10 @@ def build_map(modules=None, *, resolve_existing=None):
             for script in module.scripts
             if script.is_executable
         )
-    return {'modules': mapped, 'scripts': scripts, 'unmapped': unmapped}
+    plugin_map = {'modules': mapped, 'scripts': scripts, 'unmapped': unmapped}
+    if resolve_existing:
+        plugin_map['storage_keys'] = storage_keys
+    return plugin_map
 
 
 def recorded(run):
@@ -77,27 +84,31 @@ def project_keys(mapping):
     return sorted({entry['project_key'] for entry in mapping['modules']})
 
 
+def mapped_projects(mapping):
+    """Return the mapped Projects, matching their recorded storage keys when the map has them."""
+    projects = ScriptProject.objects.filter(key__in=project_keys(mapping))
+    # Older migration maps identify Projects by key only.
+    if 'storage_keys' in mapping:
+        projects = projects.filter(storage_key__in=mapping['storage_keys'].values())
+    return projects
+
+
 def resolve_scripts(mapping):
     """
-    Return the row each mapped Script resolves to, keyed by legacy key, and the entries that do not.
+    Resolve the mapped Scripts in one query, only within the mapped Projects.
 
-    One query per project rather than one per script. A retired row still resolves: this answers
-    which row an identity names, not whether it can run. An entry resolving to nothing is returned
-    rather than raised.
+    Return the matching rows keyed by legacy primary key, and the entries that resolve to nothing. A
+    retired row still resolves, so callers check whether it can run.
     """
-    grouped = {}
-    for entry in mapping['scripts']:
-        grouped.setdefault(entry['project_key'], []).append(entry)
+    rows = {
+        (row.project.key, row.module_path, row.class_name): row
+        for row in NetBoxScript.objects.filter(project__in=mapped_projects(mapping)).select_related('project')
+    }
     resolved, unresolved = {}, []
-    for key, entries in grouped.items():
-        rows = {
-            (row.module_path, row.class_name): row
-            for row in NetBoxScript.objects.filter(project__key=key).select_related('project')
-        }
-        for entry in entries:
-            row = rows.get((entry['module_path'], entry['class_name']))
-            if row is None:
-                unresolved.append(entry)
-            else:
-                resolved[entry['legacy_pk']] = row
+    for entry in mapping['scripts']:
+        row = rows.get((entry['project_key'], entry['module_path'], entry['class_name']))
+        if row is None:
+            unresolved.append(entry)
+        else:
+            resolved[entry['legacy_pk']] = row
     return resolved, unresolved

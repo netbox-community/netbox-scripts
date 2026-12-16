@@ -22,13 +22,13 @@ class ActivateStagedTestCase(LegacySourceMixin, TestCase):
     def setUp(self):
         super().setUp()
         self.migration = MigrationRun.objects.create(state=MigrationStateChoices.CUTOVER)
-        # The map as well as the step, because that is what a real fence records and replays.
-        self.migration.record_journal(mapping=mapping.build_map())
         self.migration.record_step(cutover.STEP, counts={})
 
     def stage_and_validate(self):
         """Stage and validate, then pin that this suite starts from nothing activated."""
         super().stage_and_validate()
+        # Capture the mapping after staging, as cutover does.
+        self.migration.record_journal(mapping=mapping.build_map())
         self.assertFalse(ScriptProject.objects.filter(active_revision__isnull=False).exists())
 
     def serving_project(self):
@@ -408,6 +408,52 @@ class ActivateStagedTestCase(LegacySourceMixin, TestCase):
             '1 of 1 Script Project(s) are serving a revision, publishing 1 Script(s). Repoint the references next.',
             [entry['message'] for entry in job.log_entries],
         )
+
+    def test_the_job_reports_projects_recreated_under_mapped_keys_and_leaves_them_alone(self):
+        self.stage_and_validate()
+        replacements = [self.recreate_project(project) for project in ScriptProject.objects.order_by('key')]
+        for replacement in replacements:
+            self.staged(replacement, {'later.py': b'VALUE = 1\n'}, RevisionStatusChoices.VALID)
+
+        job = MigrationActivationJob.enqueue(immediate=True)
+
+        job.refresh_from_db()
+        self.assertEqual(
+            job.data['projects'],
+            [
+                {
+                    'project_key': replacement.key,
+                    'revision_pk': None,
+                    'outcome': 'is not the Project the cutover recorded, so it was not activated',
+                }
+                for replacement in replacements
+            ],
+        )
+        self.assertFalse(ScriptProject.objects.filter(active_revision__isnull=False).exists())
+        self.assertIn(
+            '0 of 0 Script Project(s) are serving a revision, publishing 0 Script(s). Repoint the references next.',
+            [entry['message'] for entry in job.log_entries],
+        )
+
+    def test_a_recreated_project_and_an_original_one_are_reported_in_key_order(self):
+        self.stage_and_validate()
+        uploaded = self.project_for(ProjectSourceTypeChoices.UPLOAD)
+        replacement = self.recreate_project(self.project_for(ProjectSourceTypeChoices.DATA_SOURCE))
+        self.staged(replacement, {'later.py': b'VALUE = 1\n'}, RevisionStatusChoices.VALID)
+
+        results = cutover.activate_staged(self.migration)
+
+        self.assertEqual(
+            [(result['project_key'], result['outcome']) for result in results],
+            [
+                (replacement.key, 'is not the Project the cutover recorded, so it was not activated'),
+                (uploaded.key, 'activated'),
+            ],
+        )
+        replacement.refresh_from_db()
+        uploaded.refresh_from_db()
+        self.assertIsNone(replacement.active_revision_id)
+        self.assertIsNotNone(uploaded.active_revision_id)
 
     def test_the_job_fails_when_the_fence_has_not_been_crossed(self):
         MigrationRun.objects.filter(pk=self.migration.pk).update(state=MigrationStateChoices.STAGING, journal={})

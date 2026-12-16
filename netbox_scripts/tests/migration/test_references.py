@@ -1,5 +1,6 @@
 from unittest import mock
 
+from django.db import DEFAULT_DB_ALIAS
 from django.test import TestCase
 
 from core.choices import JobStatusChoices
@@ -11,6 +12,7 @@ from netbox_scripts.choices import MigrationStateChoices, ProjectSourceTypeChoic
 from netbox_scripts.jobs import MigrationReferencesJob, RevisionValidationJob
 from netbox_scripts.migration import cutover, references
 from netbox_scripts.models import MigrationRun, NetBoxScript, ScriptProject, ScriptProjectRevision
+from netbox_scripts.projects import activation, ingestion
 from netbox_scripts.tests.migration.test_staging import LegacySourceMixin
 from users.models import Group, ObjectPermission
 
@@ -47,14 +49,14 @@ class ReferenceMigrationMixin(LegacySourceMixin):
         """Return the Script the built-in Deploy migrated to."""
         return NetBoxScript.objects.get(class_name='Deploy')
 
-    def action_rule(self, name='on device change'):
-        """A rule that runs the built-in Custom Script."""
+    def action_rule(self, name='on device change', script=None):
+        """A rule that runs a built-in Custom Script, Deploy unless another is given."""
         rule = EventRule.objects.create(
             name=name,
             event_types=[OBJECT_UPDATED],
             action_type='script',
             action_object_type=self.script_type,
-            action_object_id=self.script.pk,
+            action_object_id=(script or self.script).pk,
         )
         rule.object_types.add(self.site_type)
         return rule
@@ -172,6 +174,70 @@ class RepointEventRulesTestCase(ReferenceMigrationMixin, TestCase):
         self.assertFalse(rule.enabled)
         self.assertEqual(rule.action_type, 'script')
         self.assertEqual(counts['actions'], 0)
+        self.assertTrue(any(rule.name in warning for warning in warnings))
+
+    def test_a_rule_whose_data_source_project_was_recreated_stays_withdrawn(self):
+        rule = self.action_rule()
+        self.cross_over()
+        replacement = self.recreate_project(self.project_for(ProjectSourceTypeChoices.DATA_SOURCE))
+        ingestion.declare_script_file(replacement, 'deploy.py', DEFAULT_DB_ALIAS)
+        revision = ingestion.ingest_data_source(replacement).revision
+        RevisionValidationJob.enqueue_validation(revision, immediate=True)
+        activation.activate_revision(ScriptProjectRevision.objects.get(pk=revision.pk))
+        self.assertTrue(
+            NetBoxScript.objects.filter(project=replacement, module_path='deploy', class_name='Deploy').exists()
+        )
+
+        counts, warnings = self.warnings_added(references.repoint_event_rules, self.migration)
+
+        rule.refresh_from_db()
+        self.assertFalse(rule.enabled)
+        self.assertEqual(rule.action_type, 'script')
+        self.assertEqual(rule.action_object_type_id, self.script_type.pk)
+        self.assertEqual(rule.action_object_id, self.script.pk)
+        self.assertEqual(counts['unresolved'], 1)
+        self.assertTrue(any(rule.name in warning for warning in warnings))
+
+    def test_a_rule_whose_uploaded_project_was_recreated_stays_withdrawn(self):
+        module = self.legacy_uploaded_module(
+            'rollout.py',
+            b"""from extras.scripts import Script
+
+
+class Rollout(Script):
+    def run(self, data, commit):
+        return 'rolled out'
+""",
+        )
+        rollout = Script.objects.get(module=module, name='Rollout')
+        rule = self.action_rule(script=rollout)
+        self.cross_over()
+        replacement = self.recreate_project(ScriptProject.objects.get(key__startswith='rollout'))
+        revision = ingestion.ingest_upload(
+            replacement,
+            filename='rollout.py',
+            content=b"""from netbox_scripts.scripts import Script
+
+
+class Rollout(Script):
+    def run(self, data, commit):
+        return 'replaced'
+""",
+        ).revision
+        RevisionValidationJob.enqueue_validation(revision, immediate=True)
+        activation.activate_revision(ScriptProjectRevision.objects.get(pk=revision.pk))
+        self.assertTrue(
+            NetBoxScript.objects.filter(project=replacement, module_path='rollout', class_name='Rollout').exists()
+        )
+
+        counts, warnings = self.warnings_added(references.repoint_event_rules, self.migration)
+
+        rule.refresh_from_db()
+        self.assertFalse(rule.enabled)
+        self.assertEqual(rule.action_type, 'script')
+        self.assertEqual(rule.action_object_type_id, self.script_type.pk)
+        self.assertEqual(rule.action_object_id, rollout.pk)
+        self.assertEqual(counts['unresolved'], 1)
         self.assertTrue(any(rule.name in warning for warning in warnings))
 
     def test_a_rule_resolving_to_a_retired_script_stays_withdrawn(self):

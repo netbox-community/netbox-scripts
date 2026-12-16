@@ -5,7 +5,7 @@ from django.utils.translation import gettext_lazy as _
 from core.choices import JobStatusChoices
 from core.models import Job
 
-from ..models import MigrationRun, NetBoxScript, ScriptProject
+from ..models import MigrationRun, NetBoxScript
 from . import cleanup, cutover, mapping, plan
 from . import references as legacy_references
 from . import source as legacy_source
@@ -75,7 +75,9 @@ def _verify_modules(run, live_modules):
         return _check(MODULES, plan.WARNING, _('The staged Projects have not been activated yet.'))
     keys = _activated_keys(run)
     serving = set(
-        ScriptProject.objects.filter(key__in=keys, active_revision__isnull=False).values_list('key', flat=True)
+        mapping.mapped_projects(mapping.recorded(run))
+        .filter(key__in=keys, active_revision__isnull=False)
+        .values_list('key', flat=True)
     )
     if missing := [key for key in keys if key not in serving]:
         return _check(
@@ -148,7 +150,9 @@ def _verify_scripts(run, live_modules):
         )
     # The built-in rows are gone, so what a Project publishes is the only remaining evidence.
     keys = _activated_keys(run)
-    published = NetBoxScript.objects.filter(project__key__in=keys)
+    published = NetBoxScript.objects.filter(
+        project__in=mapping.mapped_projects(mapping.recorded(run)), project__key__in=keys
+    )
     # Only the Projects the map recorded a script for. One holding nothing but helper files was
     # never expected to publish, and staging declared no script file on it.
     expected = {entry['project_key'] for entry in (mapping.recorded(run) or {}).get('scripts') or []}

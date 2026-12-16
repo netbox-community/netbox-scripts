@@ -123,6 +123,17 @@ class LegacySourceMixin:
     def project_for(self, source_type):
         return ScriptProject.objects.get(source_type=source_type)
 
+    def recreate_project(self, project):
+        """Replace a Project with a new one using the same key and source."""
+        project.delete()
+        return ScriptProject.objects.create(
+            name='Recreated',
+            key=project.key,
+            source_type=project.source_type,
+            data_source_id=project.data_source_id,
+            data_path=project.data_path,
+        )
+
     def unrelated_upload_project(self):
         """Create an unrelated Project under the uploaded module's proposed key."""
         proposals = plan.group(source.legacy_modules())

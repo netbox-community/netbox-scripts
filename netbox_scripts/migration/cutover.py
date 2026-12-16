@@ -188,15 +188,13 @@ def unservable_projects(run):
 
 def mapped_projects_present(run):
     """Return the mapped Project keys whose row still exists."""
-    keys = mapping.project_keys(mapping.recorded(run))
-    return set(ScriptProject.objects.filter(key__in=keys).values_list('key', flat=True))
+    return set(mapping.mapped_projects(mapping.recorded(run)).values_list('key', flat=True))
 
 
 def projects_not_serving(run):
     """Return the mapped Project keys whose row still exists and serves no revision."""
     # A module deleted since the fence must not change which Projects this covers.
-    keys = mapping.project_keys(mapping.recorded(run))
-    rows = ScriptProject.objects.filter(key__in=keys).values_list('key', 'active_revision_id')
+    rows = mapping.mapped_projects(mapping.recorded(run)).values_list('key', 'active_revision_id')
     # Absent is the operator's call, not outstanding work, so only a row that exists holds the gate.
     return sorted(key for key, active_revision_id in rows if active_revision_id is None)
 
@@ -229,11 +227,18 @@ def activate_staged(run):
     Put every Project this migration staged into service, and return one outcome each.
 
     Safe to run again: a serving project whose accepted source is not `valid` keeps what it serves, with its rows
-    repaired, and nothing is written where nothing is wrong. Raises CutoverRefused before the fence.
+    repaired, and nothing is written where nothing is wrong. Any other Project holding a mapped key is reported, not
+    activated. Raises CutoverRefused before the fence.
     """
     require_staged(run)
-    keys = mapping.project_keys(mapping.recorded(run))
-    results = [_activate_project(project) for project in ScriptProject.objects.filter(key__in=keys).order_by('key')]
+    recorded = mapping.recorded(run)
+    mapped = set(mapping.mapped_projects(recorded).values_list('pk', flat=True))
+    results = [
+        _activate_project(project)
+        if project.pk in mapped
+        else _outcome(project, None, 'is not the Project the cutover recorded, so it was not activated')
+        for project in ScriptProject.objects.filter(key__in=mapping.project_keys(recorded)).order_by('key')
+    ]
     run.record_step(ACTIVATE_STEP, projects=_merged_outcomes(run, results))
     return results
 

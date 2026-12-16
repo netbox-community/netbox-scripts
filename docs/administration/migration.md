@@ -453,6 +453,23 @@ When the pass detects that a Project no longer exists, it records
 `no longer exists, nothing to activate` as the outcome, without logging
 an error for the deletion. The summary counts only Projects that still exist.
 
+Cutover records the identity of each mapped Project, and activation and the
+later passes use only those Projects. If a Project is deleted after cutover
+and another is created with its key, migration treats the original Project as
+deleted and never uses the new one, even when it publishes the same Scripts.
+Activation leaves the new Project unchanged and records
+`is not the Project the cutover recorded, so it was not activated` as its
+outcome.
+
+If the original Project is deleted before **Repoint references** runs, the
+built-in Scripts mapped to it keep their Job history, the Event Rules that
+run them stay disabled, and their captured runs are not recreated. These
+unresolved references keep **Repoint references** from completing. Once
+activation has recorded the key, Verify lists it as serving no revision.
+
+Maps recorded by earlier plugin versions identify Projects by key only and
+continue to use the Project currently holding each key.
+
 A pass that reaches its Job timeout stops there, and its Job ends as
 **Errored**. Projects it finished before the timeout keep the changes it made,
 but the pass records no outcomes, so check the active revisions before

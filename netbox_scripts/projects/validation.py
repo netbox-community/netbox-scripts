@@ -280,8 +280,11 @@ def classify_script_file_error(error, *, revision_modules=frozenset()):
         # import is content: an author's typo, or the compat tier refusing a legacy import.
         if not isinstance(cause, ModuleNotFoundError):
             return 'content'
+        # Project code can raise ModuleNotFoundError with a non-string name.
+        if not isinstance(cause.name, str):
+            return 'content'
         # Missing private runtime modules are content failures, even above the revision root.
-        top = (cause.name or '').split('.')[0]
+        top = cause.name.split('.')[0]
         if top == PRIVATE_ROOT:
             return 'content'
         # "import helpers" where the revision ships helpers.py, rather than "from . import".
@@ -405,8 +408,7 @@ def _project_code_boundary(failure, *, revision, source_path, revision_modules, 
     except (type(failure), *passthrough, KeyboardInterrupt, GeneratorExit, StorageError, OSError):
         raise
     except BaseException as error:
-        # classify_script_file_error() reads the chained cause and assumes a str name, which Python does not enforce.
-        if isinstance(error, ModuleNotFoundError) and isinstance(error.name, str):
+        if isinstance(error, ModuleNotFoundError):
             failure.__cause__ = error
             if classify_script_file_error(failure, revision_modules=revision_modules) == 'environment':
                 raise

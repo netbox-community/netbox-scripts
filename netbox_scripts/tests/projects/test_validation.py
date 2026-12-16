@@ -1383,6 +1383,27 @@ class PublicationTestCase(ValidationTestMixin, TestCase):
         self.assertEqual(result.status, RevisionStatusChoices.INVALID)
         self.assertEqual(result.validation_errors[0]['code'], 'reserved_variable_name')
 
+    def test_a_variable_shadowing_a_script_property_is_an_invalid_verdict(self):
+        self.declare('provision.py')
+        source = (
+            b'from netbox_scripts import Script, StringVar\n\n\n'
+            b'class Provision(Script):\n'
+            b'    class Meta:\n'
+            b"        name = 'Provision a device'\n"
+            b'        scheduling_enabled = False\n\n'
+            b'    name = StringVar()\n'
+            b'    scheduling_enabled = StringVar(required=False)\n\n'
+            b'    def run(self, data, commit):\n'
+            b'        pass\n'
+        )
+        result = validate_revision(self.stage({'provision.py': source}), job=self.job)
+        self.assertEqual(result.status, RevisionStatusChoices.INVALID)
+        self.assertEqual(result.discovered_scripts, [])
+        (record,) = result.validation_errors
+        self.assertEqual(record['source_path'], 'provision.py')
+        self.assertEqual(record['code'], 'reserved_variable_name')
+        self.assertIn('"name"', record['message'])
+
     def test_a_fieldset_naming_a_missing_variable_is_an_invalid_verdict(self):
         self.declare('deploy.py')
         source = (

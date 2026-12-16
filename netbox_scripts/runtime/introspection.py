@@ -23,34 +23,27 @@ from ..constants import (
     MAX_SCRIPT_CLASS_NAME_LENGTH,
     MAX_SCRIPT_DISPLAY_NAME_LENGTH,
     MAX_SCRIPT_MODULE_PATH_LENGTH,
+    RESERVED_VARIABLE_NAMES,
 )
-from ..scripts.forms import ScriptForm
 from .exceptions import ScriptMetadataError
 
 __all__ = (
-    'RESERVED_VARIABLE_NAMES',
     'describe_script',
     'validate_discovered_scripts',
     'validate_job_timeout',
     'validate_notification_policy',
 )
 
-# Variable names the run form already owns. as_form() folds the variables into a ScriptForm
-# subclass, so a variable sharing one of these names replaces the base field silently. The set
-# is derived rather than spelled out, so a field added to the run form is covered on arrival.
-RESERVED_VARIABLE_NAMES = frozenset(ScriptForm.declared_fields)
-
 _REQUIRED_TEXT_KEYS = ('module_path', 'class_name', 'script_file_path', 'display_name', 'description')
 
 
 def describe_script(discovered, *, script_file_id, script_file_path, position, passthrough=()):
     """
-    Describe one published script class as a JSON-safe record.
+    Describe a published Script class as a JSON-safe record.
 
-    Builds the run form and resolves its fieldsets, so a variable Django cannot turn into a
-    field, a variable shadowing a run-form field, and a fieldset naming something that does
-    not exist are all reported here. Raises ScriptMetadataError for every such fault, and for
-    an identity too long to store.
+    Validate variable names, build the run form and resolve its fieldsets.
+    Raise ScriptMetadataError for invalid metadata, form definitions or
+    identities that exceed storage limits.
     """
     cls = discovered.cls
     _require_free_variable_names(cls)
@@ -198,11 +191,11 @@ def _job_timeout(cls):
 
 
 def _require_free_variable_names(cls):
-    """Refuse a class whose variables would replace a field the run form already owns."""
-    reserved = sorted(RESERVED_VARIABLE_NAMES.intersection(cls._get_vars()))
+    """Refuse a class whose variables would replace a run-form field or shadow a Script property."""
+    reserved = sorted(RESERVED_VARIABLE_NAMES.intersection(cls._get_declared_vars()))
     if reserved:
         raise ScriptMetadataError(
-            _('The variable "{variable}" of "{name}" uses a name the run form reserves.').format(
+            _('The variable "{variable}" of "{name}" uses a reserved name.').format(
                 variable=reserved[0], name=cls.__name__
             ),
             code='reserved_variable_name',

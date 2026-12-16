@@ -18,6 +18,8 @@ from ..constants import (
     MAX_SCRIPT_MODULE_PATH_LENGTH,
     PUBLISHED_SCRIPT_FIELDS,
 )
+from ..runtime.exceptions import ScriptMetadataError
+from ..runtime.introspection import validate_job_timeout, validate_notification_policy
 from ..storage.exceptions import UnsafePathError
 from ..storage.locks import project_write_lock
 from ..storage.paths import case_insensitive_nodes, normalize_source_path
@@ -181,10 +183,6 @@ class NetBoxScript(JobsMixin, PrimaryModel):
     @property
     def job_timeout_display(self):
         """The run timeout as a phrase, since no timeout is a real setting rather than a gap."""
-        # Lazy, because runtime.introspection imports the authoring form module.
-        from ..runtime.exceptions import ScriptMetadataError
-        from ..runtime.introspection import validate_job_timeout
-
         if self.job_timeout is None:
             return _('System default')
         try:
@@ -213,10 +211,6 @@ class NetBoxScript(JobsMixin, PrimaryModel):
 
         Raises ValidationError for a recorded or overridden value a run cannot be queued with.
         """
-        # Lazy, for the reason job_timeout_display gives.
-        from ..runtime.exceptions import ScriptMetadataError
-        from ..runtime.introspection import validate_job_timeout, validate_notification_policy
-
         try:
             timeout = None if self.job_timeout is None else validate_job_timeout(self.job_timeout, name=self.class_name)
             policy = validate_notification_policy(notifications or self.notifications_default, name=self.class_name)

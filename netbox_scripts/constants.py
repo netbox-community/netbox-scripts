@@ -81,6 +81,28 @@ MAX_SCRIPT_CLASS_NAME_LENGTH = 79
 MAX_SCRIPT_DISPLAY_NAME_LENGTH = 255
 MAX_SCRIPT_MODULE_PATH_LENGTH = 1000
 
+# Reserve run-form fields and Script properties. This module loads before Django app setup.
+RESERVED_VARIABLE_NAMES = frozenset(
+    {
+        '_commit',
+        '_interval',
+        '_notifications',
+        '_schedule_at',
+        'class_name',
+        'commit_default',
+        'description',
+        'field_order',
+        'fieldsets',
+        'full_name',
+        'job_timeout',
+        'module',
+        'name',
+        'notifications_default',
+        'scheduling_enabled',
+        'scheduling_offered',
+    }
+)
+
 # Validation lease bounds, in seconds. The job timeout caps one validation run inside the
 # worker, and the lease is deliberately longer, because reclaim is purely time based: a
 # killed worker leaves its Job row running forever, so only an expired lease can hand the

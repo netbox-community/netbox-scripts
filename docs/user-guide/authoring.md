@@ -392,7 +392,9 @@ tries to run the Script. It rejects:
 
 - Variable arguments Django cannot use to build a field, such as `max_length`
   on a field type that does not accept it.
-- Variable names reserved by the run form, such as `_commit`.
+- Variable names that conflict with run form fields, such as `_commit`, or
+  Script properties. These are the [Meta attributes](#meta-attributes),
+  `module`, `class_name`, `full_name` and `scheduling_offered`.
 - `Meta.fieldsets` entries that do not name declared variables.
 - A `Meta.name` longer than 255 characters.
 

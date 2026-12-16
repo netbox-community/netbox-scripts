@@ -122,12 +122,10 @@ class ScriptProjectRevisionTable(BaseTable):
 
 class ScriptProjectFileTable(BaseTable):
     """
-    The files of a project's current revision, for the project's Revision Files tab.
+    List the files in a Script Project's active revision.
 
-    Rows are the manifest's plain dictionaries plus one row per declared path the served
-    revision does not hold, so this table is fed a list and has no queryset behind it. A
-    manifest row carries its revision_id and file_index, which link its path to that file's
-    page.
+    Each row includes the revision ID and manifest index needed to link
+    to the file's detail page.
     """
 
     path = tables.Column(
@@ -157,14 +155,12 @@ class ScriptProjectFileTable(BaseTable):
     class Meta(BaseTable.Meta):
         # ObjectChildrenView scopes saved table configurations by Meta.model, so the rows' source model stands in.
         model = ScriptProjectRevision
-        empty_text = _('This project has no stored revision yet.')
+        empty_text = _('No files to display.')
         fields = ('path', 'size', 'sha256', 'script_file')
         default_columns = ('path', 'size', 'sha256', 'script_file')
 
     def render_path(self, value, record):
-        """Annotate a declared path the served revision does not hold."""
-        if record.get('awaiting'):
-            return _('{path} (not in the active revision yet)').format(path=value)
+        """Annotate a Script File path the revision does not hold."""
         if record.get('missing'):
             return _('{path} (missing from the source)').format(path=value)
         return value

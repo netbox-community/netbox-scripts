@@ -445,6 +445,22 @@ class VerdictTestCase(ValidationTestMixin, TestCase):
         self.assertEqual(script_file.discovery_status, FileDiscoveryStatusChoices.FAILED)
         self.assertIn('package_that_is_not_installed_anywhere', script_file.discovery_error)
 
+    def test_an_import_failure_with_a_non_string_name_is_an_invalid_verdict(self):
+        script_file = self.declare('deploy.py')
+        revision = self.stage({'deploy.py': b"raise ModuleNotFoundError('missing module', name=5)\n"})
+
+        result = validate_revision(revision, job=self.job)
+
+        self.assertEqual(result.status, RevisionStatusChoices.INVALID)
+        self.assertEqual(result.last_validation_failure, '')
+        (record,) = result.validation_errors
+        self.assertEqual(record['code'], 'script_file_import_failed')
+        self.assertEqual(record['exception_type'], 'ModuleNotFoundError')
+        self.assertEqual(record['message'], 'missing module')
+        script_file.refresh_from_db()
+        self.assertEqual(script_file.discovery_status, FileDiscoveryStatusChoices.FAILED)
+        self.assertEqual(script_file.discovery_error, record['message'])
+
     def test_a_stored_native_extension_module_is_an_invalid_verdict(self):
         script_file = self.declare('deploy.py')
         with mock.patch('netbox_scripts.storage.paths._NATIVE_EXTENSION_SUFFIXES', ()):
@@ -1700,6 +1716,8 @@ class ClassificationTestCase(TestCase):
             (ModuleNotFoundError('missing', name=f'{self.PREFIX}.helpers'), 'content'),
             (ModuleNotFoundError('missing', name='numpy_absent'), 'content'),
             (ModuleNotFoundError('missing', name='netaddr.absent'), 'environment'),
+            (ModuleNotFoundError('missing'), 'content'),
+            (ModuleNotFoundError('missing', name=5), 'content'),
             (ImportError('cannot import name', name=self.PREFIX), 'content'),
             (ImportError('plain'), 'content'),
             (StorageError('backend down'), 'environment'),

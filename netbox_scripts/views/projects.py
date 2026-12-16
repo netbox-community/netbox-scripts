@@ -335,10 +335,10 @@ class ScriptProjectScriptFilesView(generic.ObjectEditView):
 @register_model_view(ScriptProject, 'files', path='revision-files')
 class ScriptProjectFilesView(generic.ObjectChildrenView):
     """
-    The files a Script Project's current revision holds.
+    List the files in a Script Project's active revision.
 
-    Read-only rows out of the revision's manifest, so no revision means an empty tab. The live
-    declarations supply the script file marker and any declared path the source no longer holds.
+    The manifest determines which files are listed. Live Script File
+    declarations determine their enabled status.
     """
 
     queryset = ScriptProject.objects.select_related('active_revision')
@@ -347,24 +347,21 @@ class ScriptProjectFilesView(generic.ObjectChildrenView):
     actions = (SelectScriptFiles,)
     tab = ViewTab(
         label=_('Revision Files'),
-        badge=lambda obj: obj.current_revision.file_count if obj.current_revision else 0,
+        badge=lambda obj: obj.active_revision.file_count if obj.active_revision else 0,
         permission='netbox_scripts.view_scriptprojectrevision',
         weight=550,
     )
 
     def get_children(self, request, parent):
-        """Return a numbered row per manifest entry naming its revision, plus one per declared path absent from it."""
-        revision = parent.current_revision
-        # Rows are manifest dictionaries rather than a queryset, so the whole tab is gated on the
-        # revision they came from instead of restricting what get_children returns.
+        """Return the manifest entries with their original file indices."""
+        revision = parent.active_revision
+        # Rows are manifest dictionaries, not a queryset, so gate on the revision instead of restricting them.
         if (
             revision is None
             or not ScriptProjectRevision.objects.restrict(request.user, 'view').filter(pk=revision.pk).exists()
         ):
             return []
-        declared = {script_file.source_path: script_file.enabled for script_file in parent.script_files.all()}
-        present = {entry['path'] for entry in revision.manifest}
-        awaiting = parent.paths_awaiting_activation()
+        declared = dict(parent.script_files.values_list('source_path', 'enabled'))
         rows = [
             {
                 **entry,
@@ -373,18 +370,6 @@ class ScriptProjectFilesView(generic.ObjectChildrenView):
                 'file_index': index,
             }
             for index, entry in enumerate(revision.manifest)
-        ]
-        rows += [
-            {
-                'path': path,
-                'size': None,
-                'sha256': None,
-                'script_file': enabled,
-                'missing': True,
-                'awaiting': path in awaiting,
-            }
-            for path, enabled in declared.items()
-            if path not in present
         ]
         return sorted(rows, key=lambda row: row['path'])
 

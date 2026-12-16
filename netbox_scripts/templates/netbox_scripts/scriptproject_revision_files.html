@@ -1,16 +1,16 @@
 {% extends "generic/object_children.html" %}
 {% load i18n %}
 {% comment %}
-The current revision's file list, with a line naming the revision it came from.
+The active revision's file list, with a line naming the revision it came from.
 
 Context:
-  - object: The Project whose current revision is listed
+  - object: The Project whose active revision is listed
 {% endcomment %}
 {% block table_controls %}
-  {% if object.current_revision %}
+  {% if object.active_revision %}
     <p class="text-secondary">
-      {% blocktrans trimmed with revision=object.current_revision url=object.current_revision.get_absolute_url %}
-        These are the files of <a href="{{ url }}">{{ revision }}</a>, this Project's current revision.
+      {% blocktrans trimmed with revision=object.active_revision url=object.active_revision.get_absolute_url %}
+        Showing files from the active revision <a href="{{ url }}">{{ revision }}</a>.
       {% endblocktrans %}
     </p>
   {% endif %}

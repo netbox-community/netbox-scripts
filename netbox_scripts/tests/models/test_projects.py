@@ -1194,20 +1194,20 @@ class ScriptProjectSourceLockTestCase(TestCase):
 
 
 class ScriptProjectSourceStateTestCase(TestCase):
-    """The source state a project reports for its detail view."""
+    """The source state a project reports."""
 
     @classmethod
     def setUpTestData(cls):
         cls.project = ScriptProject.objects.create(name='Deploy Devices', key='deploy-devices')
 
-    def revision(self, status, digest=DIGEST_A, **kwargs):
+    def revision(self, status, digest=DIGEST_A, paths=('deploy.py',), **kwargs):
         return ScriptProjectRevision.objects.create(
             project=self.project,
             digest=digest,
             status=status,
-            manifest=[{'path': 'deploy.py', 'size': 1, 'sha256': DIGEST_A}] if digest else [],
-            file_count=1 if digest else 0,
-            total_size=1 if digest else 0,
+            manifest=[{'path': path, 'size': 1, 'sha256': DIGEST_A} for path in paths] if digest else [],
+            file_count=len(paths) if digest else 0,
+            total_size=len(paths) if digest else 0,
             **kwargs,
         )
 
@@ -1392,6 +1392,60 @@ class ScriptProjectSourceStateTestCase(TestCase):
                 # cannot validate. Status is not a frozen field, so the move is legitimate.
                 ScriptProjectRevision.objects.filter(pk=revision.pk).update(status=status)
                 self.assertNotIn('A newer revision exists', str(self.project.source_state))
+
+    def test_a_path_only_an_invalid_revision_holds_is_not_awaiting_activation(self):
+        active = self.revision(RevisionStatusChoices.ACTIVE)
+        self.revision(RevisionStatusChoices.INVALID, digest=DIGEST_B, paths=('deploy.py', 'added.py'))
+        ScriptProject.objects.filter(pk=self.project.pk).update(active_revision=active)
+        self.project.refresh_from_db()
+
+        self.assertEqual(self.project.paths_awaiting_activation(), set())
+
+    def test_an_invalid_newest_revision_does_not_mask_an_activatable_one_behind_it(self):
+        active = self.revision(RevisionStatusChoices.ACTIVE)
+        valid = self.revision(RevisionStatusChoices.VALID, digest=DIGEST_B, paths=('deploy.py', 'added.py'))
+        self.revision(RevisionStatusChoices.INVALID, digest='c' * 64)
+        # Explicit, since the legacy fallback orders by created and two inserts can share a timestamp.
+        ScriptProjectRevision.objects.filter(pk=active.pk).update(created=timezone.now() - timedelta(hours=2))
+        ScriptProjectRevision.objects.filter(pk=valid.pk).update(created=timezone.now() - timedelta(hours=1))
+        ScriptProject.objects.filter(pk=self.project.pk).update(active_revision=active)
+        self.project.refresh_from_db()
+
+        self.assertEqual(self.project.paths_awaiting_activation(), {'added.py'})
+
+    def test_nothing_awaits_activation_while_the_accepted_source_is_active(self):
+        active = self.revision(RevisionStatusChoices.ACTIVE)
+        self.revision(RevisionStatusChoices.RETIRED, digest=DIGEST_B, paths=('deploy.py', 'added.py'))
+        ScriptProject.objects.filter(pk=self.project.pk).update(active_revision=active, source_revision=active)
+        self.project.refresh_from_db()
+
+        with self.assertNumQueries(0):
+            self.assertEqual(self.project.paths_awaiting_activation(), set())
+
+    def test_a_path_an_older_accepted_revision_holds_awaits_activation(self):
+        accepted = self.revision(RevisionStatusChoices.RETIRED, paths=('deploy.py', 'added.py'))
+        active = self.revision(RevisionStatusChoices.ACTIVE, digest=DIGEST_B)
+        ScriptProject.objects.filter(pk=self.project.pk).update(active_revision=active, source_revision=accepted)
+        self.project.refresh_from_db()
+
+        self.assertEqual(self.project.paths_awaiting_activation(), {'added.py'})
+
+    def test_a_path_a_pending_accepted_source_holds_awaits_activation(self):
+        active = self.revision(RevisionStatusChoices.ACTIVE)
+        pending = self.revision(RevisionStatusChoices.MATERIALIZED, digest=DIGEST_B, paths=('deploy.py', 'added.py'))
+        ScriptProject.objects.filter(pk=self.project.pk).update(active_revision=active, source_revision=pending)
+        self.project.refresh_from_db()
+
+        self.assertEqual(self.project.paths_awaiting_activation(), {'added.py'})
+
+    def test_a_superseded_valid_revision_does_not_stand_in_for_an_invalid_accepted_source(self):
+        active = self.revision(RevisionStatusChoices.ACTIVE)
+        self.revision(RevisionStatusChoices.VALID, digest=DIGEST_B, paths=('deploy.py', 'added.py'))
+        invalid = self.revision(RevisionStatusChoices.INVALID, digest='c' * 64, paths=('deploy.py', 'added.py'))
+        ScriptProject.objects.filter(pk=self.project.pk).update(active_revision=active, source_revision=invalid)
+        self.project.refresh_from_db()
+
+        self.assertEqual(self.project.paths_awaiting_activation(), set())
 
     def test_a_short_digest_is_the_prefix_a_revision_is_named_by(self):
         revision = self.revision(RevisionStatusChoices.MATERIALIZED)

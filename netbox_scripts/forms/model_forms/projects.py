@@ -246,8 +246,8 @@ class ScriptProjectScriptFilesForm(PrimaryModelForm):
         label=_('Script Files'),
         help_text=_(
             'Source files whose Scripts this Project publishes. Helpers need no selection. '
-            'Saving a change restages the source, and the Revision Files tab lists '
-            'what the current revision holds.'
+            'Saving changes restages the source. The Revision Files tab shows '
+            'the files in the active revision.'
         ),
     )
 

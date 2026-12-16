@@ -401,7 +401,10 @@ class ScriptProjectScriptFilesViewTestCase(ObjectPermissionTestMixin, TestCase):
     def test_the_form_says_what_saving_does(self):
         self.grant_both()
         body = self.client.get(self.url()).content.decode()
-        self.assertIn('Saving a change restages the source, and the Revision Files tab lists', body)
+        self.assertIn(
+            'Saving changes restages the source. The Revision Files tab shows the files in the active revision.',
+            body,
+        )
 
     def test_selection_respects_the_child_add_scope(self):
         self.grant(ScriptProject, 'view', 'change')

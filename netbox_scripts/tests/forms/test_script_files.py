@@ -1,9 +1,7 @@
 import uuid
-from datetime import timedelta
 
 from django.core.exceptions import ValidationError
 from django.test import RequestFactory, TestCase
-from django.utils import timezone
 
 from core.models import ObjectChange, ObjectType
 from netbox.context_managers import event_tracking
@@ -71,6 +69,18 @@ class ScriptFileSelectionTestCase(TestCase):
             status=RevisionStatusChoices.MATERIALIZED,
         )
         return project
+
+    def accepted_source_project(self, key, status):
+        """Return a project with an additional path in its accepted source."""
+        project = ScriptProject.objects.create(name=key.replace('-', ' '), key=key)
+        active = ScriptProjectRevision.objects.create(
+            project=project, digest='b' * 64, manifest=manifest('deploy.py'), status=RevisionStatusChoices.ACTIVE
+        )
+        accepted = ScriptProjectRevision.objects.create(
+            project=project, digest='c' * 64, manifest=manifest('deploy.py', 'added.py'), status=status
+        )
+        ScriptProject.objects.filter(pk=project.pk).update(active_revision=active, source_revision=accepted)
+        return ScriptProject.objects.get(pk=project.pk)
 
     def test_the_choices_are_the_projects_importable_modules(self):
         form = ScriptProjectScriptFilesForm(instance=self.project)
@@ -193,27 +203,23 @@ class ScriptFileSelectionTestCase(TestCase):
         form = ScriptProjectScriptFilesForm(instance=self.project)
         self.assertEqual(str(self.labels(form)['removed.py']), 'removed.py (missing from the source)')
 
-    def test_a_path_only_a_newer_revision_holds_is_labelled_not_yet_active(self):
-        project = ScriptProject.objects.create(name='Staged Selection', key='staged-selection')
-        active = ScriptProjectRevision.objects.create(
-            project=project, digest='b' * 64, manifest=manifest('deploy.py'), status=RevisionStatusChoices.ACTIVE
-        )
-        newer = ScriptProjectRevision.objects.create(
-            project=project,
-            digest='c' * 64,
-            manifest=manifest('deploy.py', 'added.py'),
-            status=RevisionStatusChoices.VALID,
-        )
-        ScriptProjectRevision.objects.filter(pk=active.pk).update(created=timezone.now() - timedelta(hours=2))
-        ScriptProjectRevision.objects.filter(pk=newer.pk).update(created=timezone.now() - timedelta(hours=1))
-        ScriptProject.objects.filter(pk=project.pk).update(active_revision=active)
-        project = ScriptProject.objects.get(pk=project.pk)
-        ScriptFile.objects.create(project=project, source_path='added.py')
+    def test_a_path_an_invalid_accepted_source_holds_shows_its_discovery_status(self):
+        project = self.accepted_source_project('invalid-accepted-source', RevisionStatusChoices.INVALID)
+        added = ScriptFile.objects.create(project=project, source_path='added.py')
+        ScriptFile.objects.filter(pk=added.pk).update(discovery_status=FileDiscoveryStatusChoices.FAILED)
         ScriptFile.objects.create(project=project, source_path='gone.py')
 
         labels = self.labels(ScriptProjectScriptFilesForm(instance=project))
-        self.assertEqual(str(labels['added.py']), 'added.py (not in the active revision yet)')
+        self.assertEqual(str(labels['added.py']), 'added.py (Failed)')
         self.assertEqual(str(labels['gone.py']), 'gone.py (missing from the source)')
+
+    def test_a_path_a_valid_accepted_source_holds_shows_its_discovery_status(self):
+        project = self.accepted_source_project('valid-accepted-source', RevisionStatusChoices.VALID)
+        added = ScriptFile.objects.create(project=project, source_path='added.py')
+        ScriptFile.objects.filter(pk=added.pk).update(discovery_status=FileDiscoveryStatusChoices.DISCOVERED)
+
+        labels = self.labels(ScriptProjectScriptFilesForm(instance=project))
+        self.assertEqual(str(labels['added.py']), 'added.py (Discovered)')
 
     def test_select_script_files_refuses_an_unknown_path_directly(self):
         with self.assertRaises(ValidationError):

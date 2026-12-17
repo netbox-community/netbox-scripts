@@ -113,7 +113,7 @@ class DataSourceCandidatesTestCase(TestCase):
 
 
 class RevisionManifestCandidatesTestCase(TestCase):
-    """An upload project has no data source, so its current revision is the inventory."""
+    """An upload project has no data source, so its accepted stored source is the inventory."""
 
     @classmethod
     def setUpTestData(cls):
@@ -138,23 +138,29 @@ class RevisionManifestCandidatesTestCase(TestCase):
         )
         self.assertEqual(self.project.script_file_candidates(), ['deploy.py', 'tools/audit.py'])
 
-    def test_the_active_revision_wins(self):
+    def test_the_accepted_source_wins_over_the_active_revision(self):
         active = ScriptProjectRevision.objects.create(
             project=self.project,
             digest='c' * 64,
             manifest=manifest('active.py'),
             status=RevisionStatusChoices.ACTIVE,
         )
-        self.project.active_revision = active
-        self.project.save(update_fields=('active_revision',))
-        ScriptProjectRevision.objects.create(
+        accepted = ScriptProjectRevision.objects.create(
             project=self.project,
             digest='e' * 64,
-            script_file_digest='e' * 64,
-            manifest=manifest('staged.py'),
+            manifest=manifest('accepted.py'),
+            status=RevisionStatusChoices.INVALID,
+        )
+        ScriptProjectRevision.objects.create(
+            project=self.project,
+            digest='f' * 64,
+            manifest=manifest('newer.py'),
             status=RevisionStatusChoices.MATERIALIZED,
         )
-        self.assertEqual(self.project.script_file_candidates(), ['active.py'])
+        ScriptProject.objects.filter(pk=self.project.pk).update(active_revision=active, source_revision=accepted)
+        self.project.refresh_from_db()
+
+        self.assertEqual(self.project.script_file_candidates(), ['accepted.py'])
 
     def test_a_revision_without_a_digest_is_ignored(self):
         ScriptProjectRevision.objects.create(

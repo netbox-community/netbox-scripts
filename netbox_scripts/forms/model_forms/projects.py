@@ -267,14 +267,7 @@ class ScriptProjectScriptFilesForm(PrimaryModelForm):
         declared = {script_file.source_path: script_file for script_file in self.instance.script_files.all()}
         self._declared_paths = frozenset(declared)
         candidates = set(self.instance.script_file_candidates())
-        # Only an uploaded project can have a path the served tree lacks and a stored revision
-        # holds: for a Data Source the candidates come from the live directory.
-        awaiting = (
-            self.instance.paths_awaiting_activation()
-            if self.instance.source_type == ProjectSourceTypeChoices.UPLOAD
-            else set()
-        )
-        choices = self._grouped_choices(declared, candidates, awaiting)
+        choices = self._grouped_choices(declared, candidates)
         field = self.fields['script_files']
         # The field's copy is what accepts a submitted path and the widget's is what renders the
         # two panes. A MultiWidget forwards neither to the other, so both are set.
@@ -299,30 +292,26 @@ class ScriptProjectScriptFilesForm(PrimaryModelForm):
     def _post_clean(self):
         """Skip the Project's model validation, since the selection never saves the Project."""
 
-    def _grouped_choices(self, declared, candidates, awaiting):
+    def _grouped_choices(self, declared, candidates):
         """Return the selectable paths as optgroups, one per directory they sit in."""
         groups = {}
-        for path in self.instance.declarable_script_files():
+        for path in sorted(candidates.union(declared)):
             # rpartition rather than a path library: these paths are already canonical, and
             # validators.py avoids normpath because it resolves '..' segments.
             directory = path.rpartition('/')[0]
-            label = self._label(
-                path, declared.get(path), path in candidates, path in awaiting, _declaration_error(path)
-            )
+            label = self._label(path, declared.get(path), path in candidates, _declaration_error(path))
             groups.setdefault(directory, []).append((path, label))
         # The empty key sorts first, so the project root leads whatever its files are called.
         # Use '.' for the project root so its heading cannot match a directory name.
         return [(directory or '.', groups[directory]) for directory in sorted(groups)]
 
     @staticmethod
-    def _label(path, script_file, available, awaiting=False, reason=None):
+    def _label(path, script_file, available, reason=None):
         """Return the option label: the file's own name, annotated with why it might matter."""
         # The directory is the group header, so repeating it here would push the annotation off
         # the end of a narrow pane.
         name = path.rpartition('/')[2]
         if not available:
-            if awaiting:
-                return _('{name} (not in the active revision yet)').format(name=name)
             return _('{name} (missing from the source)').format(name=name)
         if reason is not None:
             return _('{name} (cannot be a Script File)').format(name=name)

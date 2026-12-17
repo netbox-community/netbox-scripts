@@ -158,9 +158,11 @@ class ScriptProjectActivateView(generic.ObjectView):
             try:
                 result = activation.activate_revision(candidate)
             except (ActivationError, RevisionCorruptError) as error:
-                # Expected refusals: the revision moved on, or its stored tree no longer matches.
                 # The project keeps serving whatever it served before.
-                messages.error(request, _('The revision could not be activated: {error}').format(error=error))
+                logger.warning(
+                    'Revision %s of Script Project %s cannot be activated: %r', candidate.pk, project.pk, error
+                )
+                messages.error(request, _('The revision could not be activated. Check the server logs for details.'))
                 return redirect(project.get_absolute_url())
             except (StorageError, OSError):
                 logger.exception('Could not activate revision %s of Script Project %s.', candidate.pk, project.pk)
@@ -206,8 +208,13 @@ class ScriptProjectRepairView(generic.ObjectView):
         try:
             result = activation.activate_revision(project.active_revision, repair=True)
         except (ActivationError, RevisionCorruptError) as error:
-            # Expected refusals: the revision moved on, or its stored tree no longer matches.
-            messages.error(request, _('The Scripts could not be repaired: {error}').format(error=error))
+            logger.warning(
+                'Scripts for revision %s of Script Project %s cannot be repaired: %r',
+                project.active_revision_id,
+                project.pk,
+                error,
+            )
+            messages.error(request, _('The Scripts could not be repaired. Check the server logs for details.'))
             return redirect(project.get_absolute_url())
         except (StorageError, OSError):
             logger.exception('Could not repair the Scripts of Script Project %s.', project.pk)

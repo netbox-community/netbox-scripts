@@ -94,26 +94,50 @@ class RevisionServiceViewTestCase(ObjectPermissionTestMixin, TestCase):
         revision.refresh_from_db()
         self.assertEqual(revision.status, RevisionStatusChoices.VALID)
 
-    def test_a_missing_stored_tree_keeps_its_own_message(self):
+    def test_a_missing_stored_tree_reports_a_fixed_message(self):
         self.grant(ScriptProject, 'view', 'activate')
         revision = self.valid_revision()
-        with mock.patch.object(config.get_storage(), 'open', side_effect=FileNotFoundError):
+        with (
+            mock.patch.object(config.get_storage(), 'open', side_effect=FileNotFoundError),
+            self.assertLogs('netbox.plugins.netbox_scripts.views', 'WARNING') as logs,
+        ):
             response = self.client.post(self.url(revision, 'activate'), follow=True)
 
         self.assertEqual(
             str(list(response.context['messages'])[0]),
-            f'The revision could not be activated: The stored revision {revision.short_digest} is missing.',
+            'The revision could not be activated. Check the server logs for details.',
+        )
+        self.assertEqual(
+            logs.output,
+            [
+                (
+                    f'WARNING:netbox.plugins.netbox_scripts.views:Revision {revision.pk} of Script Project '
+                    f"{revision.project_id} cannot be activated: RevisionCorruptError('The stored revision "
+                    f"{revision.short_digest} is missing.')"
+                )
+            ],
         )
 
-    def test_an_unusable_snapshot_keeps_its_own_message(self):
+    def test_an_unusable_snapshot_reports_a_fixed_message(self):
         self.grant(ScriptProject, 'view', 'activate')
         revision = self.valid_revision(records=[record(position=1)])
-        response = self.client.post(self.url(revision, 'activate'), follow=True)
+        with self.assertLogs('netbox.plugins.netbox_scripts.views', 'WARNING') as logs:
+            response = self.client.post(self.url(revision, 'activate'), follow=True)
 
         self.assertEqual(
             str(list(response.context['messages'])[0]),
-            f'The revision could not be activated: Revision {revision.pk} cannot be activated, its recorded '
-            'Scripts are unusable: Entry 0 of the discovered scripts records the wrong position.',
+            'The revision could not be activated. Check the server logs for details.',
+        )
+        self.assertEqual(
+            logs.output,
+            [
+                (
+                    f'WARNING:netbox.plugins.netbox_scripts.views:Revision {revision.pk} of Script Project '
+                    f"{revision.project_id} cannot be activated: ActivationError('Revision {revision.pk} cannot be "
+                    'activated, its recorded Scripts are unusable: Entry 0 of the discovered scripts records the wrong '
+                    "position.')"
+                )
+            ],
         )
 
     def test_the_success_message_names_what_the_revision_published(self):
@@ -218,11 +242,22 @@ class RevisionServiceViewTestCase(ObjectPermissionTestMixin, TestCase):
     def test_deactivating_a_revision_that_is_not_active_is_refused(self):
         self.grant(ScriptProject, 'view', 'activate')
         revision = self.valid_revision()
-        response = self.client.post(self.url(revision, 'deactivate'), follow=True)
+        with self.assertLogs('netbox.plugins.netbox_scripts.views', 'WARNING') as logs:
+            response = self.client.post(self.url(revision, 'deactivate'), follow=True)
         self.assertEqual(response.redirect_chain, [(self.tab_url(), 302)])
         self.assertEqual(
             str(list(response.context['messages'])[0]),
-            f'The revision could not be deactivated: Revision {revision.pk} is not the active revision of its project.',
+            'The revision could not be deactivated. Check the server logs for details.',
+        )
+        self.assertEqual(
+            logs.output,
+            [
+                (
+                    f'WARNING:netbox.plugins.netbox_scripts.views:Revision {revision.pk} of Script Project '
+                    f"{revision.project_id} cannot be deactivated: ActivationError('Revision {revision.pk} is not the "
+                    "active revision of its project.')"
+                )
+            ],
         )
         revision.refresh_from_db()
         self.assertEqual(revision.status, RevisionStatusChoices.VALID)

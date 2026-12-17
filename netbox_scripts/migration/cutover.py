@@ -296,8 +296,8 @@ def _activate_project(project):
         if not ScriptProject.objects.filter(pk=project.pk).exists():
             return _outcome(project, revision.pk, 'no longer exists, nothing to activate')
         if isinstance(error, (ActivationError, RevisionCorruptError)):
-            # The plugin words these refusals itself, and their text names no server path.
-            return _outcome(project, revision.pk, f'could not be activated: {error}')
+            logger.warning('Revision %s of Script Project %s cannot be activated: %r', revision.pk, project.pk, error)
+            return _outcome(project, revision.pk, 'could not be activated: check the server logs for details')
         logger.exception('Could not activate revision %s of Script Project %s.', revision.pk, project.pk)
         return _outcome(project, revision.pk, 'could not be activated: a storage error occurred')
     return _outcome(project, revision.pk, outcome)

@@ -25,7 +25,6 @@ from ..projects.validation import (
 from ..runtime.exceptions import ScriptFileImportError
 from ..storage import service
 from ..storage.exceptions import (
-    ActivationError,
     ProjectVanishedError,
     RevisionVanishedError,
     StorageConfigurationError,
@@ -298,7 +297,7 @@ class RevisionValidationJob(JobRunner):
             raise JobFailed()
         try:
             revision = ScriptProjectRevision.objects.select_related('project').get(pk=revision_pk)
-            # Kept for the error handlers, which must not re-read a project deleted in the meantime.
+            # Kept for the error handler, which must not re-read a project deleted in the meantime.
             storage_key = str(revision.project.storage_key)
             if revision.status not in VERDICT_REVISION_STATUSES:
                 revision = validate_revision(
@@ -351,9 +350,9 @@ class RevisionValidationJob(JobRunner):
             )
             return
         self.logger.info(_('The revision validated as {status}.').format(status=revision.status))
-        self._activate_if_requested(revision, storage_key)
+        self._activate_if_requested(revision)
 
-    def _activate_if_requested(self, revision, storage_key):
+    def _activate_if_requested(self, revision):
         """Activate only the currently accepted source under its current policy and declaration snapshot."""
         try:
             result = activation.activate_revision(revision, automatic=True)
@@ -364,7 +363,7 @@ class RevisionValidationJob(JobRunner):
                 _('Revision {revision_pk} no longer exists, nothing to activate.').format(revision_pk=revision.pk)
             )
             return
-        except (ActivationError, StorageError, OSError) as error:
+        except (StorageError, OSError) as error:
             if replacement := storage_failure_reason(error):
                 logger.exception(
                     'Could not activate revision %s of Script Project %s.', revision.pk, revision.project_id
@@ -375,10 +374,13 @@ class RevisionValidationJob(JobRunner):
                     _('Revision {revision_pk} no longer exists, nothing to activate.').format(revision_pk=revision.pk)
                 )
                 return
-            sanitize = build_error_sanitizer(storage_key, revision.digest)
-            detail = sanitize(
-                _('The revision validated but could not be activated: {error}').format(error=replacement or error)
-            )
+            if replacement:
+                detail = _('The revision validated but could not be activated: {reason}').format(reason=replacement)
+            else:
+                logger.warning(
+                    'Revision %s of Script Project %s cannot be activated: %r', revision.pk, revision.project_id, error
+                )
+                detail = _('The revision validated but could not be activated. Check the server logs for details.')
             self.logger.error(detail)
             raise JobFailed() from error
         if result is None:

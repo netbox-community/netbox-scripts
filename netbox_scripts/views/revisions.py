@@ -307,8 +307,10 @@ class ScriptProjectRevisionActivateView(RevisionServiceView):
             try:
                 result = activation.activate_revision(revision)
             except (ActivationError, RevisionCorruptError) as error:
-                # Expected refusals: the revision moved on, or its stored tree no longer matches.
-                messages.error(request, _('The revision could not be activated: {error}').format(error=error))
+                logger.warning(
+                    'Revision %s of Script Project %s cannot be activated: %r', revision.pk, revision.project_id, error
+                )
+                messages.error(request, _('The revision could not be activated. Check the server logs for details.'))
             except (StorageError, OSError):
                 logger.exception(
                     'Could not activate revision %s of Script Project %s.', revision.pk, revision.project_id
@@ -331,7 +333,10 @@ class ScriptProjectRevisionDeactivateView(RevisionServiceView):
         try:
             activation.deactivate_revision(revision)
         except ActivationError as error:
-            messages.error(request, _('The revision could not be deactivated: {error}').format(error=error))
+            logger.warning(
+                'Revision %s of Script Project %s cannot be deactivated: %r', revision.pk, revision.project_id, error
+            )
+            messages.error(request, _('The revision could not be deactivated. Check the server logs for details.'))
         except StorageError:
             logger.exception('Could not deactivate revision %s of Script Project %s.', revision.pk, revision.project_id)
             messages.error(request, _('The revision could not be deactivated.'))

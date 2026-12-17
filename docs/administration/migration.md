@@ -455,9 +455,10 @@ When the pass detects that a Project no longer exists, it records
 an error for the deletion. The summary counts only Projects that still exist.
 
 Cutover records the identity of each mapped Project, and activation and the
-later passes use only those Projects. If a Project is deleted after cutover
-and another is created with its key, migration treats the original Project as
-deleted and never uses the new one, even when it publishes the same Scripts.
+later passes use only those Projects. If a Project is deleted once the cutover
+that records the map has checked it and another is created with its key,
+migration treats the original Project as deleted and never uses the new one,
+even when it publishes the same Scripts.
 Activation leaves the new Project unchanged and records
 `is not the Project the cutover recorded, so it was not activated` as its
 outcome.

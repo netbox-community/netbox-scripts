@@ -21,7 +21,7 @@ from extras.jobs import ScriptJob
 from extras.models import EventRule, Script, ScriptModule, Tag, Webhook
 from netbox_scripts.choices import MigrationStateChoices
 from netbox_scripts.jobs import MigrationReferencesJob
-from netbox_scripts.migration import cleanup, cutover, references
+from netbox_scripts.migration import cleanup, cutover, mapping, references
 from netbox_scripts.models import NetBoxScript, ScriptProjectRevision
 from netbox_scripts.runtime.cache import local_revision_dir
 from netbox_scripts.runtime.exceptions import ScriptFileImportError
@@ -1246,8 +1246,8 @@ class RecreateSchedulesTestCase(LegacyJobMixin, TestCase):
         job = self.legacy_schedule(scheduled=self.future())
         capture = cutover._capture
 
-        def run_it(run):
-            capture(run)
+        def run_it(run, project_map):
+            capture(run, project_map)
             Job.objects.filter(pk=job.pk).update(status=JobStatusChoices.STATUS_COMPLETED)
 
         with patch.object(cutover, '_capture', run_it):
@@ -1265,7 +1265,7 @@ class RecreateSchedulesTestCase(LegacyJobMixin, TestCase):
             script=self.variable_script, data={'site': self.site}, commit=False, scheduled=due, interval=60
         )
         self.stage_and_validate()
-        cutover._capture(self.migration)
+        cutover._capture(self.migration, mapping.build_map())
         Job.objects.filter(pk=predecessor.pk).update(
             status=JobStatusChoices.STATUS_COMPLETED, started=timezone.now(), completed=timezone.now()
         )

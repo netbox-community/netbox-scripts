@@ -202,7 +202,7 @@ class CutoverTestCase(RQQueueTestMixin, TestCase):
 
     def test_a_captured_run_left_running_is_recorded_executed_once_its_row_is_deleted(self):
         job = self.legacy_job(task_kwargs={})
-        cutover._capture(self.migration)
+        cutover._capture(self.migration, mapping.build_map())
         Job.objects.filter(pk=job.pk).update(status=JobStatusChoices.STATUS_RUNNING, started=timezone.now())
 
         with self.assertRaises(cutover.CutoverRefused) as caught:
@@ -223,7 +223,7 @@ class CutoverTestCase(RQQueueTestMixin, TestCase):
         # Otherwise a run that started anyway is replayed once its Job is deleted.
         started = self.legacy_job(task_kwargs={})
         cancelled = self.legacy_job(task_kwargs={})
-        cutover._capture(self.migration)
+        cutover._capture(self.migration, mapping.build_map())
         for entry in self.migration.journal['schedules']:
             entry['cancellation'] = 'cancelled'
         self.migration.save(update_fields=('journal',))
@@ -522,7 +522,7 @@ class CutoverTestCase(RQQueueTestMixin, TestCase):
     def test_a_job_that_started_during_the_capture_is_not_cancelled_underneath_itself(self):
         # The capture excludes a running job on purpose. With a task, or it is skipped and proves nothing.
         job = self.legacy_job(task_kwargs={})
-        cutover._capture(self.migration)
+        cutover._capture(self.migration, mapping.build_map())
         self.assertEqual(len(self.migration.journal['schedules']), 1)
         Job.objects.filter(pk=job.pk).update(status=JobStatusChoices.STATUS_RUNNING)
 
@@ -540,7 +540,7 @@ class CutoverTestCase(RQQueueTestMixin, TestCase):
         # Counting the delta made a resumed pass report zeroes for what the first attempt closed.
         permission = self.legacy_permission()
         rule = self.legacy_action_rule()
-        cutover._capture(self.migration)
+        cutover._capture(self.migration, mapping.build_map())
         first = cutover._close(self.migration)
 
         second = cutover._close(self.migration)
@@ -559,7 +559,7 @@ class CutoverTestCase(RQQueueTestMixin, TestCase):
         # After the first pass the row is failed, which reads exactly like one a worker took, so a
         # second close must not reclassify its own work and withhold the replay for ever.
         self.legacy_job(task_kwargs={})
-        cutover._capture(self.migration)
+        cutover._capture(self.migration, mapping.build_map())
 
         first = cutover._close(self.migration)
         second = cutover._close(self.migration)
@@ -572,7 +572,7 @@ class CutoverTestCase(RQQueueTestMixin, TestCase):
         taken = self.legacy_job(task_kwargs={})
         interrupted = self.legacy_job(task_kwargs={})
         unrecorded = self.legacy_job(task_kwargs={})
-        cutover._capture(self.migration)
+        cutover._capture(self.migration, mapping.build_map())
         entries = {entry['job_pk']: entry for entry in self.migration.journal['schedules']}
         # Interrupted mid-cancellation, before any outcome was recorded.
         entries[interrupted.pk]['cancellation'] = 'cancelling'
@@ -594,7 +594,7 @@ class CutoverTestCase(RQQueueTestMixin, TestCase):
         # The row is failed and the pass stopped before recording that it failed it. Nothing ran,
         # so a retry must still replace the run rather than report it as already executed.
         self.legacy_job(task_kwargs={})
-        cutover._capture(self.migration)
+        cutover._capture(self.migration, mapping.build_map())
         original = cutover._fail_closed
 
         def interrupt(job, error):
@@ -612,7 +612,7 @@ class CutoverTestCase(RQQueueTestMixin, TestCase):
 
     def test_a_job_a_worker_took_while_cancelling_is_not_replaced(self):
         job = self.legacy_job(task_kwargs={})
-        cutover._capture(self.migration)
+        cutover._capture(self.migration, mapping.build_map())
         original = cutover._fail_closed
 
         def interrupt(failed, error):
@@ -633,7 +633,7 @@ class CutoverTestCase(RQQueueTestMixin, TestCase):
 
     def test_a_taken_job_is_warned_before_its_outcome_is_journalled(self):
         job = self.legacy_job(task_kwargs={})
-        cutover._capture(self.migration)
+        cutover._capture(self.migration, mapping.build_map())
         original = cutover._fail_closed
 
         def interrupt(failed, error):
@@ -657,7 +657,7 @@ class CutoverTestCase(RQQueueTestMixin, TestCase):
     def test_a_cancellation_warning_survives_a_later_failure(self):
         waiting = self.legacy_job(task_kwargs={})
         started = self.legacy_job(task_kwargs={})
-        cutover._capture(self.migration)
+        cutover._capture(self.migration, mapping.build_map())
         self.assertEqual([entry['job_pk'] for entry in self.migration.journal['schedules']], [started.pk, waiting.pk])
         Job.objects.filter(pk=started.pk).update(status=JobStatusChoices.STATUS_RUNNING)
 
@@ -677,7 +677,7 @@ class CutoverTestCase(RQQueueTestMixin, TestCase):
         owner = get_user_model().objects.create_user(username='owner')
         job = self.legacy_job(task_kwargs={})
         Job.objects.filter(pk=job.pk).update(user=owner)
-        cutover._capture(self.migration)
+        cutover._capture(self.migration, mapping.build_map())
         carried = Job.objects.get(pk=job.pk)
         fetch = RQJob.fetch
 
@@ -790,13 +790,13 @@ class CutoverTestCase(RQQueueTestMixin, TestCase):
         job = self.legacy_job(task_kwargs={})
         self.legacy_job(task_kwargs=None)
 
-        cutover._capture(self.migration)
-        cutover._capture(self.migration)
+        cutover._capture(self.migration, mapping.build_map())
+        cutover._capture(self.migration, mapping.build_map())
 
         self.assertEqual([entry['job_pk'] for entry in self.migration.journal['schedules']], [job.pk])
 
     def test_a_second_capture_keeps_the_storage_keys_the_first_recorded(self):
-        cutover._capture(self.migration)
+        cutover._capture(self.migration, mapping.build_map())
         staged = ScriptProject.objects.get()
         staged.delete()
         ScriptProject.objects.create(
@@ -807,7 +807,7 @@ class CutoverTestCase(RQQueueTestMixin, TestCase):
             data_path=staged.data_path,
         )
 
-        cutover._capture(self.migration)
+        cutover._capture(self.migration, mapping.build_map())
 
         self.migration.refresh_from_db()
         self.assertEqual(self.migration.journal['mapping']['storage_keys'], {staged.key: str(staged.storage_key)})
@@ -818,8 +818,8 @@ class CutoverTestCase(RQQueueTestMixin, TestCase):
         job = self.legacy_job(task_kwargs={})
         captured = cutover._capture
 
-        def start_it(run):
-            captured(run)
+        def start_it(run, project_map):
+            captured(run, project_map)
             Job.objects.filter(pk=job.pk).update(status=JobStatusChoices.STATUS_RUNNING)
 
         with mock.patch.object(cutover, '_capture', start_it):
@@ -836,9 +836,9 @@ class CutoverTestCase(RQQueueTestMixin, TestCase):
         job = self.legacy_job(task_kwargs={})
         capture = cutover._capture
 
-        def take_it_first(run):
+        def take_it_first(run, project_map):
             Job.objects.filter(pk=job.pk).update(status=JobStatusChoices.STATUS_RUNNING, started=timezone.now())
-            capture(run)
+            capture(run, project_map)
 
         with mock.patch.object(cutover, '_capture', take_it_first):
             cutover.enter_cutover(self.migration)
@@ -862,7 +862,7 @@ class CutoverTestCase(RQQueueTestMixin, TestCase):
         # It has already had its effect, so there is nothing left to wait for. Recording it is what
         # keeps the replay from running it a second time.
         job = self.legacy_job(task_kwargs={})
-        cutover._capture(self.migration)
+        cutover._capture(self.migration, mapping.build_map())
         Job.objects.filter(pk=job.pk).update(status=JobStatusChoices.STATUS_COMPLETED)
 
         counts = cutover.enter_cutover(self.migration)
@@ -875,7 +875,7 @@ class CutoverTestCase(RQQueueTestMixin, TestCase):
     def test_a_successor_enqueued_after_the_first_capture_is_still_captured(self):
         # A capture that skips its own journal key never sees the successor a recurring run makes.
         first = self.legacy_job(interval=60, task_kwargs={})
-        cutover._capture(self.migration)
+        cutover._capture(self.migration, mapping.build_map())
         Job.objects.filter(pk=first.pk).update(status=JobStatusChoices.STATUS_COMPLETED)
         successor = self.legacy_job(interval=60, task_kwargs={})
 
@@ -1047,7 +1047,7 @@ class CutoverTestCase(RQQueueTestMixin, TestCase):
 
     def test_a_crash_before_the_step_record_still_leaves_the_auto_sync_readable(self):
         # The registrations are gone and their journal entry survives, but completion was not recorded.
-        cutover._capture(self.migration)
+        cutover._capture(self.migration, mapping.build_map())
         cutover._drop_auto_sync(self.migration)
         self.migration.refresh_from_db()
         self.assertNotIn('steps', self.migration.journal)
@@ -1058,7 +1058,7 @@ class CutoverTestCase(RQQueueTestMixin, TestCase):
         self.assertEqual(self.migration.journal['auto_sync'], [self.module.pk])
 
     def test_a_retry_after_capture_still_removes_the_auto_sync_registration(self):
-        cutover._capture(self.migration)
+        cutover._capture(self.migration, mapping.build_map())
         self.migration.advance(MigrationStateChoices.CUTOVER)
         self.migration.record_journal(auto_sync=[self.module.pk])
         records = legacy_source.legacy_auto_sync_records(module_pks=[self.module.pk])
@@ -1495,6 +1495,50 @@ class CutoverServabilityTestCase(LegacySourceMixin, TestCase):
         self.migration.refresh_from_db()
         self.assertEqual(self.migration.state, MigrationStateChoices.CUTOVER)
         self.assertTrue(self.migration.step_done(cutover.STEP))
+
+    def test_projects_recreated_after_the_check_are_not_recorded(self):
+        self.stage_and_validate()
+        staged = {project.key: str(project.storage_key) for project in ScriptProject.objects.all()}
+        check = cutover._check_projects
+
+        def check_then_recreate(run):
+            checked = check(run)
+            for project in ScriptProject.objects.all():
+                self.recreate_project(project)
+            return checked
+
+        with mock.patch.object(cutover, '_check_projects', check_then_recreate):
+            cutover.enter_cutover(self.migration)
+
+        self.assertFalse(ScriptProject.objects.filter(storage_key__in=staged.values()).exists())
+        self.migration.refresh_from_db()
+        self.assertEqual(mapping.recorded(self.migration)['storage_keys'], staged)
+
+    def test_a_data_source_project_recreated_during_the_check_stops_the_fence(self):
+        self.stage_and_validate()
+        project = self.project_for(ProjectSourceTypeChoices.DATA_SOURCE)
+        build_map = mapping.build_map
+
+        def build_then_recreate(modules, resolve_existing):
+            project_map = build_map(modules, resolve_existing=resolve_existing)
+            replacement = self.recreate_project(project)
+            ScriptProjectRevision.objects.create(
+                project=replacement, digest='a' * 64, status=RevisionStatusChoices.VALID
+            )
+            return project_map
+
+        with (
+            mock.patch.object(mapping, 'build_map', build_then_recreate),
+            self.assertRaises(cutover.CutoverRefused) as caught,
+        ):
+            cutover.enter_cutover(self.migration)
+
+        self.assertIn(
+            f'{project.key} has not been staged, because another Project holds its key', str(caught.exception)
+        )
+        self.migration.refresh_from_db()
+        self.assertEqual(self.migration.state, MigrationStateChoices.STAGING)
+        self.assertIsNone(mapping.recorded(self.migration))
 
     def test_a_resumed_crossing_is_not_refused_by_the_guard(self):
         # record_step() is the last statement, so a crash before it leaves the closures done and

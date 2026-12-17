@@ -93,7 +93,11 @@ class MigrationTriggerTestCase(ObjectPermissionTestMixin, TestCase):
         return MigrationRun.objects.create(state=MigrationStateChoices.MIGRATED, completed=timezone.now())
 
     def proposed_directories(self, *directories):
-        """Record an inventory Job proposing one Project per (Data Source, path) pair, keyed '<path>-proposed'."""
+        """
+        Record an inventory Job proposing one Project per (Data Source, path) pair, keyed '<path>-proposed'.
+
+        Each pair's module primary key is its position, counted from 1.
+        """
         job = self.record(MigrationInventoryJob)
         job.data = {
             'projects': [
@@ -533,6 +537,34 @@ class MigrationTriggerTestCase(ObjectPermissionTestMixin, TestCase):
 
         self.assertEqual(self.page_query_count(), two)
 
+    def test_the_page_does_not_query_once_per_recorded_directory(self):
+        self.grant('add', 'view')
+        self.grant_job_view()
+        data_source = DataSource.objects.create(name='Automation', type='local', source_url='file:///tmp/automation')
+        directories = [f'directory-{index}' for index in range(10)]
+        projects = [
+            ScriptProject.objects.create(
+                name=data_path,
+                key=f'{data_path}-project',
+                source_type=ProjectSourceTypeChoices.DATA_SOURCE,
+                data_source=data_source,
+                data_path=data_path,
+            )
+            for data_path in directories
+        ]
+        modules = [{'legacy_pk': index, 'project_key': project.key} for index, project in enumerate(projects, start=1)]
+        storage_keys = [(project.key, str(project.storage_key)) for project in projects]
+        run = self.closed_run()
+        pairs = [(data_source, data_path) for data_path in directories]
+        run.record_journal(mapping={'modules': modules[:2], 'storage_keys': dict(storage_keys[:2])})
+        self.proposed_directories(*pairs[:2])
+        two = self.page_query_count()
+
+        run.record_journal(mapping={'modules': modules, 'storage_keys': dict(storage_keys)})
+        self.proposed_directories(*pairs)
+
+        self.assertEqual(self.page_query_count(), two)
+
     def staged(self, status, recorded_status=None, scripts=()):
         """Create a Project with a revision, and the staging Job that reports having made it."""
         project = ScriptProject.objects.create(name='Staged Project', key='staged-project')
@@ -885,6 +917,160 @@ class MigrationTriggerTestCase(ObjectPermissionTestMixin, TestCase):
             [('automation-proposed', None, False)],
         )
         self.assertEqual(response.content.decode().count('Not staged'), 1)
+
+    def test_a_project_recreated_under_a_recorded_key_reads_not_staged(self):
+        self.grant('add', 'view')
+        self.grant_job_view()
+        run = self.staged_fence()
+        (key,) = mapping.project_keys(mapping.recorded(run))
+        self.inventoried(key)
+        ScriptProject.objects.get(key=key).delete()
+        self.serving(key)
+
+        response = self.client.get(self.url('migration'))
+
+        self.assertEqual(
+            [(row['key'], row['project'], row['project_exists'], row['revision']) for row in response.context['rows']],
+            [(key, None, False, None)],
+        )
+        self.assertEqual(response.content.decode().count('Not staged'), 1)
+
+    def test_a_recreated_project_is_not_shown_when_only_staging_is_visible(self):
+        self.grant('add', 'view')
+        self.grant_job_view(constraints={'name': MigrationStagingJob.name})
+        run = self.staged_fence()
+        (key,) = mapping.project_keys(mapping.recorded(run))
+        self.inventoried(key)
+        staging = self.record(MigrationStagingJob)
+        staging.data = {'projects': [{'key': key, 'created': True}]}
+        staging.save()
+        ScriptProject.objects.get(key=key).delete()
+        self.serving(key)
+
+        response = self.client.get(self.url('migration'))
+
+        self.assertEqual(
+            [(row['key'], row['project'], row['project_exists'], row['revision']) for row in response.context['rows']],
+            [(key, None, False, None)],
+        )
+
+    def test_a_recorded_project_the_user_cannot_view_is_not_reported_unstaged(self):
+        self.grant('add')
+        self.grant_job_view()
+        run = self.staged_fence()
+        (key,) = mapping.project_keys(mapping.recorded(run))
+        self.inventoried(key)
+
+        response = self.client.get(self.url('migration'))
+
+        self.assertEqual(
+            [(row['key'], row['project'], row['project_exists']) for row in response.context['rows']],
+            [(key, None, True)],
+        )
+
+    def test_a_new_directory_holder_does_not_replace_the_recorded_project_after_the_run_closes(self):
+        self.grant('add', 'view')
+        self.grant_job_view()
+        data_source = DataSource.objects.create(name='Automation', type='local', source_url='file:///tmp/automation')
+        project = ScriptProject.objects.create(
+            name='Existing automation',
+            key='custom-project-key',
+            source_type=ProjectSourceTypeChoices.DATA_SOURCE,
+            data_source=data_source,
+            data_path='automation',
+        )
+        self.proposed_directories((data_source, 'automation'))
+        self.closed_run().record_journal(
+            mapping={
+                'modules': [{'legacy_pk': 1, 'project_key': project.key}],
+                'storage_keys': {project.key: str(project.storage_key)},
+            }
+        )
+        rows = self.client.get(self.url('migration')).context['rows']
+        self.assertEqual([(row['key'], row['project']) for row in rows], [(project.key, project)])
+        project.delete()
+        ScriptProject.objects.create(
+            name='Replacement',
+            key='replacement',
+            source_type=ProjectSourceTypeChoices.DATA_SOURCE,
+            data_source=data_source,
+            data_path='automation',
+        )
+
+        response = self.client.get(self.url('migration'))
+
+        self.assertEqual(
+            [(row['key'], row['project'], row['project_exists']) for row in response.context['rows']],
+            [('custom-project-key', None, False)],
+        )
+
+    def test_a_map_without_storage_keys_still_follows_the_key_it_recorded(self):
+        self.grant('add', 'view')
+        self.grant_job_view()
+        data_source = DataSource.objects.create(name='Automation', type='local', source_url='file:///tmp/automation')
+        project = ScriptProject.objects.create(
+            name='Existing automation',
+            key='custom-project-key',
+            source_type=ProjectSourceTypeChoices.DATA_SOURCE,
+            data_source=data_source,
+            data_path='automation',
+        )
+        self.proposed_directories((data_source, 'automation'))
+        self.closed_run().record_journal(mapping={'modules': [{'legacy_pk': 1, 'project_key': project.key}]})
+        project.delete()
+        ScriptProject.objects.create(
+            name='Replacement',
+            key='replacement',
+            source_type=ProjectSourceTypeChoices.DATA_SOURCE,
+            data_source=data_source,
+            data_path='automation',
+        )
+
+        response = self.client.get(self.url('migration'))
+
+        self.assertEqual(
+            [(row['key'], row['project'], row['project_exists']) for row in response.context['rows']],
+            [('custom-project-key', None, False)],
+        )
+
+    def test_a_project_the_cutover_did_not_record_keeps_its_row(self):
+        self.grant('add', 'view')
+        self.grant_job_view()
+        run = self.staged_fence()
+        (key,) = mapping.project_keys(mapping.recorded(run))
+        self.serving('unrecorded-project')
+        self.inventoried(key, 'unrecorded-project')
+        recorded = ScriptProject.objects.get(key=key)
+        unrecorded = ScriptProject.objects.get(key='unrecorded-project')
+
+        rows = self.client.get(self.url('migration')).context['rows']
+
+        self.assertEqual(
+            [(row['key'], row['project']) for row in rows], [(key, recorded), ('unrecorded-project', unrecorded)]
+        )
+
+    def test_a_directory_the_cutover_did_not_record_keeps_its_holder(self):
+        self.grant('add', 'view')
+        self.grant_job_view()
+        data_source = DataSource.objects.create(name='Automation', type='local', source_url='file:///tmp/automation')
+        holder = ScriptProject.objects.create(
+            name='Existing automation',
+            key='custom-project-key',
+            source_type=ProjectSourceTypeChoices.DATA_SOURCE,
+            data_source=data_source,
+            data_path='automation',
+        )
+        self.proposed_directories((data_source, 'automation'))
+        self.closed_run().record_journal(
+            mapping={
+                'modules': [{'legacy_pk': 2, 'project_key': 'other-project'}],
+                'storage_keys': {'other-project': str(uuid.uuid4())},
+            }
+        )
+
+        rows = self.client.get(self.url('migration')).context['rows']
+
+        self.assertEqual([(row['key'], row['project']) for row in rows], [(holder.key, holder)])
 
     def test_running_the_inventory_queues_one_pass(self):
         self.grant('add')

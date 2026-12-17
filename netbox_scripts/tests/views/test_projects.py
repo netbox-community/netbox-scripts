@@ -402,7 +402,7 @@ class ScriptProjectScriptFilesViewTestCase(ObjectPermissionTestMixin, TestCase):
         self.grant_both()
         body = self.client.get(self.url()).content.decode()
         self.assertIn(
-            'Saving changes restages the source. The Revision Files tab shows the files in the active revision.',
+            'Saving changes restages the source. The Revision Files tab opens on the active revision.',
             body,
         )
 

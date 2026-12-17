@@ -83,14 +83,21 @@ queued no validation Job. [Data Source Projects](../../administration/data-sourc
 and [Uploading scripts](../../administration/uploading.md#over-rest) show the
 sequence a pipeline follows.
 
-The **Revision Files** tab lists the files in the Project's active revision,
-including their sizes and short checksums. The **Script file** column
-reflects the Project's current Script File selection.
-Each file's path opens its [detail page](scriptprojectrevision.md#source-files),
-where the **Source** tab displays its contents.
+The **Revision Files** tab lists the files in the active revision by
+default, including their sizes and short checksums. Use the **Revision**
+selector to browse other revisions you can view. Revisions are listed
+newest first, with their status and creation time.
 
-The tab is empty when no revision is active. To inspect another revision's
-files, open it from the **Revisions** tab and select **Files**.
+If no active revision is available to you, the file list remains empty
+until you select a revision. The tab badge always counts the active
+revision's files.
+
+The **Script file** column reflects the Project's current selection for
+the active revision and the saved selection for other revisions.
+
+Each stored file's path opens its
+[detail page](scriptprojectrevision.md#source-files), where the **Source**
+tab displays its contents.
 
 Use **Select Script Files** to manage the Project's Script File declarations.
 

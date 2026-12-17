@@ -53,8 +53,9 @@ file inventory.
 Select Script Files in the UI or over REST. Inspect validation results and errors,
 then activate an eligible revision manually or let the Project's policy activate
 it. **Source state** explains the latest progress. The **Revisions** tab shows
-the Project's revision history. The **Revision Files** tab lists the active
-revision's files, including their sizes and checksums. Each file opens a
+the Project's revision history. The **Revision Files** tab lists the files of
+the active revision or of any revision you choose, with their sizes and
+checksums. Each stored file opens a
 read-only view of its source, which a Script File's **View file** and
 **View source** buttons also open. **Repair Scripts** republishes
 rows from the serving revision and reports how many changed. See [Review source and revision status](administration/uploading.md#review-source-and-revision-status)

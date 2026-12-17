@@ -122,7 +122,7 @@ class ScriptProjectRevisionTable(BaseTable):
 
 class ScriptProjectFileTable(BaseTable):
     """
-    List the files in a Script Project's active revision.
+    List the files of one Script Project revision.
 
     Each row includes the revision ID and manifest index needed to link
     to the file's detail page.

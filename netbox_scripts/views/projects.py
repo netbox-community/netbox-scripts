@@ -2,7 +2,8 @@ import logging
 
 from django.contrib import messages
 from django.db import router
-from django.shortcuts import redirect, render
+from django.http import Http404, HttpResponse
+from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.translation import gettext_lazy as _
 from django.utils.translation import ngettext
 
@@ -342,13 +343,19 @@ class ScriptProjectScriptFilesView(generic.ObjectEditView):
 @register_model_view(ScriptProject, 'files', path='revision-files')
 class ScriptProjectFilesView(generic.ObjectChildrenView):
     """
-    List the files in a Script Project's active revision.
+    List a Script Project's revision files, defaulting to the active revision.
 
-    The manifest determines which files are listed. Live Script File
-    declarations determine their enabled status.
+    The active revision reflects the Project's current Script File selection.
+    Other revisions reflect the selection recorded when they were staged.
     """
 
-    queryset = ScriptProject.objects.select_related('active_revision')
+    # The badge reads only file_count, so the active revision's JSON stays unloaded.
+    queryset = ScriptProject.objects.select_related('active_revision').defer(
+        'active_revision__manifest',
+        'active_revision__script_file_snapshot',
+        'active_revision__validation_errors',
+        'active_revision__discovered_scripts',
+    )
     template_name = 'netbox_scripts/scriptproject_revision_files.html'
     table = ScriptProjectFileTable
     actions = (SelectScriptFiles,)
@@ -360,25 +367,44 @@ class ScriptProjectFilesView(generic.ObjectChildrenView):
     )
 
     def get_children(self, request, parent):
-        """Return the manifest entries with their original file indices."""
-        revision = parent.active_revision
-        # Rows are manifest dictionaries, not a queryset, so gate on the revision instead of restricting them.
-        if (
-            revision is None
-            or not ScriptProjectRevision.objects.restrict(request.user, 'view').filter(pk=revision.pk).exists()
-        ):
+        """Return the selected revision's files in path order."""
+        # Manifest entries are dictionaries, so restrict access to the revision itself.
+        revisions = parent.revisions.restrict(request.user, 'view')
+        self.revisions = revisions.only('pk', 'digest', 'status', 'created')
+        listed = revisions.only('digest', 'status', 'manifest', 'script_file_snapshot')
+        if revision_id := request.GET.get('revision'):
+            try:
+                self.revision = get_object_or_404(listed, pk=revision_id)
+            except ValueError as error:
+                raise Http404 from error
+        else:
+            self.revision = listed.filter(pk=parent.active_revision_id).first()
+        if self.revision is None:
             return []
-        declared = dict(parent.script_files.values_list('source_path', 'enabled'))
+        if self.revision.is_active:
+            selected = set(parent.script_files.filter(enabled=True).values_list('source_path', flat=True))
+        else:
+            selected = {entry['source_path'] for entry in self.revision.script_file_snapshot}
+        revision_id = self.revision.pk if self.revision.has_stored_source else None
         rows = [
-            {
-                **entry,
-                'script_file': declared.get(entry['path'], False),
-                'revision_id': revision.pk,
-                'file_index': index,
-            }
-            for index, entry in enumerate(revision.manifest)
+            {**entry, 'script_file': entry['path'] in selected, 'revision_id': revision_id, 'file_index': index}
+            for index, entry in enumerate(self.revision.manifest)
         ]
         return sorted(rows, key=lambda row: row['path'])
+
+    def get_extra_context(self, request, instance):
+        """Provide the selected revision and the available choices."""
+        return {'revision': self.revision, 'revisions': self.revisions}
+
+    def get(self, request, *args, **kwargs):
+        """Reload the page when an HTMX request returns a 404."""
+        try:
+            return super().get(request, *args, **kwargs)
+        except Http404:
+            if not request.htmx:
+                raise
+            # HTMX would otherwise leave the previous revision's files visible.
+            return HttpResponse(headers={'HX-Redirect': request.get_full_path()})
 
 
 @register_model_view(ScriptProject, 'add', detail=False)

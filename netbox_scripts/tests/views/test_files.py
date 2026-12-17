@@ -1,10 +1,15 @@
+import re
+from datetime import timedelta
 from unittest import mock
 from urllib.parse import urlencode
 
 from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
+from django.db import connection
 from django.test import RequestFactory, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
+from django.utils import timezone
 from django.utils.html import escape
 
 from netbox_scripts.choices import RevisionStatusChoices
@@ -48,8 +53,24 @@ def rejected_revision(project):
     )
 
 
+def retired_revision(project):
+    """Create a retired revision with its own files and Script File selection."""
+    return ScriptProjectRevision.objects.create(
+        project=project,
+        digest='e' * 64,
+        status=RevisionStatusChoices.RETIRED,
+        manifest=[
+            {'path': 'deploy.py', 'size': 90, 'sha256': 'd' * 64},
+            {'path': 'legacy.py', 'size': 30, 'sha256': 'f' * 64},
+        ],
+        file_count=2,
+        total_size=120,
+        script_file_snapshot=[{'script_file': 1, 'source_path': 'legacy.py'}],
+    )
+
+
 class ScriptProjectFilesViewTestCase(ObjectPermissionTestMixin, DisabledButtonTestMixin, TestCase):
-    """The Revision Files tab lists the active revision's manifest with the live declaration state."""
+    """The Revision Files tab lists one revision's manifest, the active revision's by default."""
 
     @classmethod
     def setUpTestData(cls):
@@ -137,7 +158,9 @@ class ScriptProjectFilesViewTestCase(ObjectPermissionTestMixin, DisabledButtonTe
         self.assertEqual(len(response.context['table'].rows), 0)
         body = response.content.decode()
         self.assertIn('No files to display.', body)
-        self.assertNotIn('Showing files from the active revision', body)
+        self.assertIsNone(response.context['revision'])
+        self.assertEqual(list(response.context['revisions']), [self.revision])
+        self.assertIn('Select a revision', body)
 
     def test_the_badge_counts_the_active_revisions_files(self):
         self.assertEqual(ScriptProjectFilesView.tab.badge(self.project), 2)
@@ -158,12 +181,18 @@ class ScriptProjectFilesViewTestCase(ObjectPermissionTestMixin, DisabledButtonTe
     def test_the_tab_names_the_revision_it_lists(self):
         self.grant(ScriptProject, 'view')
         self.grant(ScriptProjectRevision, 'view')
-        body = self.client.get(self.url(self.project)).content.decode()
-        self.assertIn('Showing files from the active revision', body)
-        # The revision's own string form, which is the short digest, so the line names which one.
-        self.assertIn('a' * 12, body)
+
+        response = self.client.get(self.url(self.project))
+
+        self.assertEqual(response.context['revision'], self.revision)
+        body = response.content.decode()
+        created = timezone.localtime(self.revision.created).strftime('%Y-%m-%d %H:%M')
+        self.assertInHTML(
+            f'<option value="{self.revision.pk}" data-description="Created {created}" selected>'
+            f'{self.revision.short_digest} (ID {self.revision.pk}), Active</option>',
+            body,
+        )
         self.assertNotIn('a' * 64, body)
-        self.assertIn(self.revision.get_absolute_url(), body)
 
     def test_the_tab_offers_the_select_script_files_action(self):
         self.grant(ScriptProject, 'view', 'change')
@@ -216,6 +245,230 @@ class ScriptProjectFilesViewTestCase(ObjectPermissionTestMixin, DisabledButtonTe
         links = {row.record['path']: table.columns['path'].link.compose_url(record=row.record) for row in table.rows}
 
         self.assertEqual(links, {'deploy.py': file_url(self.revision, 1), 'helpers.py': file_url(self.revision, 0)})
+
+    def test_a_chosen_revision_lists_its_own_files(self):
+        retired = retired_revision(self.project)
+        self.grant(ScriptProject, 'view')
+        self.grant(ScriptProjectRevision, 'view')
+
+        response = self.client.get(self.url(self.project), {'revision': retired.pk})
+
+        self.assertEqual(response.context['revision'], retired)
+        table = response.context['table']
+        links = {row.record['path']: table.columns['path'].link.compose_url(record=row.record) for row in table.rows}
+        self.assertEqual(links, {'deploy.py': file_url(retired, 0), 'legacy.py': file_url(retired, 1)})
+
+    def test_a_chosen_revision_marks_the_script_files_it_selected(self):
+        retired = retired_revision(self.project)
+        self.grant(ScriptProject, 'view')
+        self.grant(ScriptProjectRevision, 'view')
+
+        table = self.client.get(self.url(self.project), {'revision': retired.pk}).context['table']
+
+        # The live declarations hold deploy.py and not legacy.py.
+        self.assertEqual(
+            {row.record['path']: row.record['script_file'] for row in table.rows},
+            {'deploy.py': False, 'legacy.py': True},
+        )
+
+    def test_the_selector_lists_each_viewable_revision_newest_first_with_its_status(self):
+        retired = retired_revision(self.project)
+        created = self.revision.created - timedelta(days=1)
+        ScriptProjectRevision.objects.filter(pk=retired.pk).update(created=created)
+        rejected_revision(ScriptProject.objects.create(name='Other Project', key='other-project'))
+        self.grant(ScriptProject, 'view')
+        self.grant(ScriptProjectRevision, 'view')
+
+        response = self.client.get(self.url(self.project))
+
+        self.assertEqual(list(response.context['revisions']), [self.revision, retired])
+        stamp = timezone.localtime(created).strftime('%Y-%m-%d %H:%M')
+        self.assertInHTML(
+            f'<option value="{retired.pk}" data-description="Created {stamp}">'
+            f'{retired.short_digest} (ID {retired.pk}), Retired</option>',
+            response.content.decode(),
+        )
+
+    def test_choosing_a_revision_reloads_the_table(self):
+        self.grant(ScriptProject, 'view')
+        self.grant(ScriptProjectRevision, 'view')
+
+        body = self.client.get(self.url(self.project)).content.decode()
+
+        select = re.search(r'<select[^>]*name="revision"[^>]*>', body)
+        self.assertIsNotNone(select)
+        self.assertIn(f'hx-get="{self.url(self.project)}"', select[0])
+        self.assertIn('hx-target="#object_list"', select[0])
+        self.assertIn('hx-replace-url="true"', select[0])
+
+    def test_the_selector_is_required_so_it_offers_no_clear_button(self):
+        self.grant(ScriptProject, 'view')
+        self.grant(ScriptProjectRevision, 'view')
+
+        body = self.client.get(self.url(self.project)).content.decode()
+
+        select = re.search(r'<select[^>]*name="revision"[^>]*>', body)
+        self.assertIsNotNone(select)
+        self.assertRegex(select[0], r'\srequired\s')
+
+    def test_the_tab_drops_the_quick_search_and_keeps_configure_table(self):
+        self.grant(ScriptProject, 'view')
+        self.grant(ScriptProjectRevision, 'view')
+
+        response = self.client.get(self.url(self.project))
+
+        self.assertTemplateNotUsed(response, 'inc/table_controls_htmx.html')
+        config = response.context['table_config']
+        body = response.content.decode()
+        self.assertIn(f'data-bs-target="#{config}"', body)
+        self.assertIn('id="object-list-status"', body)
+
+    def test_a_revision_outside_the_grant_is_not_found(self):
+        retired = retired_revision(self.project)
+        self.grant(ScriptProject, 'view')
+        self.grant(ScriptProjectRevision, 'view', constraints={'status': RevisionStatusChoices.ACTIVE})
+
+        self.assertHttpStatus(self.client.get(self.url(self.project), {'revision': retired.pk}), 404)
+
+    def test_another_projects_revision_is_not_found(self):
+        foreign = rejected_revision(ScriptProject.objects.create(name='Other Project', key='other-project'))
+        self.grant(ScriptProject, 'view')
+        self.grant(ScriptProjectRevision, 'view')
+
+        self.assertHttpStatus(self.client.get(self.url(self.project), {'revision': foreign.pk}), 404)
+
+    def test_a_malformed_revision_is_not_found(self):
+        self.grant(ScriptProject, 'view')
+        self.grant(ScriptProjectRevision, 'view')
+
+        self.assertHttpStatus(self.client.get(self.url(self.project), {'revision': 'latest'}), 404)
+
+    def test_a_table_reload_naming_an_unavailable_revision_loads_the_whole_page(self):
+        retired = retired_revision(self.project)
+        self.grant(ScriptProject, 'view')
+        self.grant(ScriptProjectRevision, 'view', constraints={'status': RevisionStatusChoices.ACTIVE})
+        url = f'{self.url(self.project)}?revision={retired.pk}'
+
+        response = self.client.get(url, headers={'HX-Request': 'true'})
+
+        self.assertHttpStatus(response, 200)
+        self.assertEqual(response.headers.get('HX-Redirect'), url)
+
+    def test_an_empty_revision_lists_the_active_revision(self):
+        self.grant(ScriptProject, 'view')
+        self.grant(ScriptProjectRevision, 'view')
+
+        response = self.client.get(self.url(self.project), {'revision': ''})
+
+        self.assertHttpStatus(response, 200)
+        self.assertEqual(response.context['revision'], self.revision)
+
+    def test_a_revision_without_stored_source_lists_its_files_unlinked(self):
+        rejected = rejected_revision(self.project)
+        self.grant(ScriptProject, 'view')
+        self.grant(ScriptProjectRevision, 'view')
+
+        response = self.client.get(self.url(self.project), {'revision': rejected.pk})
+
+        table = response.context['table']
+        self.assertEqual([row.record['path'] for row in table.rows], ['deploy.py'])
+        self.assertIsNone(table.columns['path'].link.compose_url(record=table.rows[0].record))
+        self.assertIn(f'Not stored (ID {rejected.pk}), Invalid', response.content.decode())
+
+    def test_sorting_stays_on_the_chosen_revision(self):
+        retired = retired_revision(self.project)
+        self.grant(ScriptProject, 'view')
+        self.grant(ScriptProjectRevision, 'view')
+        query = {'revision': retired.pk, 'sort': '-path'}
+
+        # A sort or page link reloads only the table.
+        table = self.client.get(self.url(self.project), query, headers={'HX-Request': 'true'}).context['table']
+
+        links = [table.columns['path'].link.compose_url(record=row.record) for row in table.rows]
+        self.assertEqual([row.record['path'] for row in table.rows], ['legacy.py', 'deploy.py'])
+        self.assertEqual(links, [file_url(retired, 1), file_url(retired, 0)])
+
+    def test_the_selector_adds_no_query_per_revision(self):
+        self.grant(ScriptProject, 'view')
+        self.grant(ScriptProjectRevision, 'view')
+        self.client.get(self.url(self.project))
+        with CaptureQueriesContext(connection) as before:
+            self.client.get(self.url(self.project))
+        retired_revision(self.project)
+        rejected_revision(self.project)
+
+        with CaptureQueriesContext(connection) as after:
+            self.client.get(self.url(self.project))
+
+        self.assertEqual(len(after), len(before))
+
+    def test_the_selector_reads_no_manifests(self):
+        retired_revision(self.project)
+        self.grant(ScriptProject, 'view')
+        self.grant(ScriptProjectRevision, 'view')
+
+        revisions = self.client.get(self.url(self.project)).context['revisions']
+
+        self.assertEqual(['manifest' in choice.get_deferred_fields() for choice in revisions], [True, True])
+
+    def test_the_tab_defers_the_revision_json_it_does_not_show(self):
+        retired = retired_revision(self.project)
+        self.grant(ScriptProject, 'view')
+        self.grant(ScriptProjectRevision, 'view')
+
+        response = self.client.get(self.url(self.project), {'revision': retired.pk})
+
+        unread = {'manifest', 'script_file_snapshot', 'validation_errors', 'discovered_scripts'}
+        self.assertLessEqual(unread, response.context['object'].active_revision.get_deferred_fields())
+        self.assertEqual(
+            response.context['revision'].get_deferred_fields() & unread, {'validation_errors', 'discovered_scripts'}
+        )
+
+    def test_an_active_revision_outside_the_grant_lists_nothing_but_offers_the_others(self):
+        retired = retired_revision(self.project)
+        self.grant(ScriptProject, 'view')
+        self.grant(ScriptProjectRevision, 'view', constraints={'status': RevisionStatusChoices.RETIRED})
+
+        response = self.client.get(self.url(self.project))
+
+        self.assertIsNone(response.context['revision'])
+        self.assertEqual(len(response.context['table'].rows), 0)
+        self.assertEqual(list(response.context['revisions']), [retired])
+
+    def test_a_revision_can_be_chosen_while_none_is_active(self):
+        ScriptProjectRevision.objects.filter(pk=self.revision.pk).update(status=RevisionStatusChoices.VALID)
+        ScriptProject.objects.filter(pk=self.project.pk).update(active_revision=None)
+        self.grant(ScriptProject, 'view')
+        self.grant(ScriptProjectRevision, 'view')
+
+        response = self.client.get(self.url(self.project), {'revision': self.revision.pk})
+
+        self.assertEqual(response.context['revision'], self.revision)
+        self.assertEqual([row.record['path'] for row in response.context['table'].rows], ['deploy.py', 'helpers.py'])
+
+    def test_revisions_sharing_a_digest_are_chosen_by_id(self):
+        twin = ScriptProjectRevision.objects.create(
+            project=self.project,
+            digest=self.revision.digest,
+            script_file_digest='e' * 64,
+            status=RevisionStatusChoices.RETIRED,
+            manifest=self.revision.manifest,
+            file_count=2,
+            total_size=160,
+            script_file_snapshot=[{'script_file': 1, 'source_path': 'helpers.py'}],
+        )
+        self.grant(ScriptProject, 'view')
+        self.grant(ScriptProjectRevision, 'view')
+
+        table = self.client.get(self.url(self.project), {'revision': twin.pk}).context['table']
+
+        # The active revision marks deploy.py instead, by the live declarations.
+        self.assertEqual(
+            {row.record['path']: row.record['script_file'] for row in table.rows},
+            {'deploy.py': False, 'helpers.py': True},
+        )
+        links = {table.columns['path'].link.compose_url(record=row.record) for row in table.rows}
+        self.assertEqual(links, {file_url(twin, 0), file_url(twin, 1)})
 
 
 class ScriptProjectRevisionFilesViewTestCase(ObjectPermissionTestMixin, TestCase):

@@ -153,6 +153,22 @@ After upgrading NetBox, open a completed run with a Script log spanning
 multiple pages and verify that changing the page, page size or sort order
 updates only the Script Log controls and table.
 
+**Revision Files selector.** `scriptproject_revision_files.html` replaces the
+table controls of NetBox's `generic/object_children.html` with its own row,
+since the quick search filters nothing on that tab. The row keeps a copy of
+NetBox's Configure Table control, whose Save link (`#table_save_link`) NetBox's
+table responses update, and the `object-list-status` live region in which they
+announce their results. The selector reloads the table through `#object_list`,
+the quick search's target. `ScriptProjectFilesView.get_extra_context()` reads
+the revision `get_children()` chose, which relies on `ObjectChildrenView.get()`
+calling `get_children()` first. NetBox's select styling leaves out its clear
+button on a `required` select and shows each option's `data-description` as a
+subtitle. NetBox documents none of this. After upgrading NetBox, compare the
+copied control with NetBox's `inc/table_controls_htmx.html`, then choose
+another revision on a Project's **Revision Files** tab and verify that its
+files are listed and the address names it, that sorting keeps them and that
+Configure Table opens.
+
 ## Why they are not avoidable
 
 These dependencies are not optional. Without the request processors, a Script's

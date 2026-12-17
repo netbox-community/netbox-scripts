@@ -66,11 +66,13 @@ def _findings(job, level, code=None):
     ]
 
 
-def _migration_rows(request, inventory_job, staging_job):
+def _migration_rows(request, inventory_job, staging_job, recorded):
     """
     Return one row per proposal and per staging result outside them, with where each stands now.
 
-    Covers both passes, including a Project the inventory proposed that staging has not created yet.
+    Covers both passes, including a Project the inventory proposed that staging has not created yet. With a recorded
+    map, each mapped key or module resolves only to the Project recorded at cutover. Other rows retain their live
+    lookup.
     """
     # Neither pass records a verdict: the inventory writes nothing and staging records each
     # status before validation runs. So state is read live here rather than out of either Job.
@@ -93,14 +95,24 @@ def _migration_rows(request, inventory_job, staging_job):
         for data_source_id, data_path, project_key in holders
         if (data_source_id, data_path) in directories
     }
+    candidates = ScriptProject.objects.all()
+    if recorded is not None:
+        candidates = candidates.exclude(key__in=mapping.project_keys(recorded)) | mapping.mapped_projects(recorded)
+        module_keys = {entry['legacy_pk']: entry['project_key'] for entry in recorded['modules']}
+        held |= {
+            key: module_keys[pk]
+            for key in directories.values()
+            for pk in proposed[key].get('module_pks') or ()
+            if pk in module_keys
+        }
     rows = []
     for key, entry in proposed.items():
-        # A Data Source proposal no Project holds stands for no Project, not one elsewhere carrying its key.
+        # A Data Source proposal needs a holder of its directory or a recorded association, not just its proposed key.
         project_key = held.get(key) if entry.get('source_type') == ProjectSourceTypeChoices.DATA_SOURCE else key
         rows.append((project_key or key, entry.get('name') or key, project_key))
     shown = {project_key for _key, _name, project_key in rows if project_key is not None}
     # Deliberately unrestricted: existence alone, so a Project the user cannot view is not reported missing.
-    existing_keys = set(ScriptProject.objects.filter(key__in=shown | set(produced)).values_list('key', flat=True))
+    existing_keys = set(candidates.filter(key__in=shown | set(produced)).values_list('key', flat=True))
     for key, entry in produced.items():
         # Under a proposal's key, only a staged Project that still exists needs a row of its own.
         if key in shown or (key in proposed and (entry.get('refused') or key not in existing_keys)):
@@ -109,9 +121,7 @@ def _migration_rows(request, inventory_job, staging_job):
         shown.add(key)
     projects = {
         project.key: project
-        for project in ScriptProject.objects.restrict(request.user, 'view')
-        .select_related('active_revision')
-        .filter(key__in=shown)
+        for project in candidates.restrict(request.user, 'view').select_related('active_revision').filter(key__in=shown)
     }
     newest = _newest_stored_revisions(projects.values())
     return [
@@ -283,7 +293,9 @@ class MigrationView(BaseMigrationView):
                 ),
                 # One finding rather than one per module, so this is presence, not a tally.
                 'reports_excluded': bool(_findings(visible_jobs['inventory'], plan.WARNING, code='reports_excluded')),
-                'rows': _migration_rows(request, visible_jobs['inventory'], visible_jobs['staging']),
+                'rows': _migration_rows(
+                    request, visible_jobs['inventory'], visible_jobs['staging'], mapping.recorded(run or closed)
+                ),
                 'run': run or closed,
                 'cutover_job': visible_jobs['cutover'],
                 'cutover_queued': _queued(MigrationCutoverJob),

@@ -246,6 +246,21 @@ class CleanupDeletionTestCase(CleanupMixin, TestCase):
         self.assertTrue(ScriptModule.objects.filter(pk=self.synced.pk).exists())
         self.assertTrue(any('Job history of its own' in warning for warning in warnings))
 
+    def test_a_deleted_projects_history_does_not_hide_an_event_rule(self):
+        run = self.repointed()
+        ScriptProject.objects.get(key__startswith='automation').delete()
+        self.script_job(self.script)
+        rule = self.action_rule()
+
+        counts, warnings = self.warnings_added(cleanup.retire_legacy, run)
+
+        self.assertEqual((counts['blocked'], counts['retained']), (1, 0))
+        self.assertTrue(any('Repoint the rule' in warning for warning in warnings))
+        rule.delete()
+        self.assertEqual(cleanup.retire_legacy(run)['retained'], 1)
+        run.refresh_from_db()
+        self.assertEqual(run.state, MigrationStateChoices.MIGRATED)
+
     def test_projects_recreated_under_deleted_projects_keys_do_not_hold_their_modules(self):
         run = self.repointed()
         for project in ScriptProject.objects.all():

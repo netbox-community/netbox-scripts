@@ -19,6 +19,7 @@ from dcim.models import Site
 from extras.choices import EventRuleActionChoices
 from extras.jobs import ScriptJob
 from extras.models import EventRule, Script, ScriptModule, Tag, Webhook
+from netbox_scripts.choices import MigrationStateChoices
 from netbox_scripts.jobs import MigrationReferencesJob
 from netbox_scripts.migration import cleanup, cutover, references
 from netbox_scripts.models import NetBoxScript, ScriptProjectRevision
@@ -341,6 +342,28 @@ class RepointJobHistoryTestCase(LegacyJobMixin, TestCase):
         self.assertEqual((job.object_type_id, job.object_id), moved)
         self.migration.refresh_from_db()
         self.assertTrue(self.migration.step_done(references.HISTORY_STEP))
+
+    def test_a_deleted_projects_unfinished_run_holds_cleanup_but_not_the_history_step(self):
+        self.cross_over()
+        job = self.legacy_job(status=JobStatusChoices.STATUS_RUNNING)
+        self.plugin_script().project.delete()
+
+        MigrationReferencesJob.enqueue(immediate=True)
+
+        self.migration.refresh_from_db()
+        self.assertTrue(self.migration.step_done(references.HISTORY_STEP))
+        counts = cleanup.retire_legacy(self.migration)
+        self.assertEqual((counts['blocked'], counts['retained']), (1, 0))
+
+        job.status = JobStatusChoices.STATUS_COMPLETED
+        job.save(update_fields=('status',))
+        counts = cleanup.retire_legacy(self.migration)
+
+        self.assertEqual((counts['blocked'], counts['retained']), (0, 1))
+        self.migration.refresh_from_db()
+        self.assertEqual(self.migration.state, MigrationStateChoices.MIGRATED)
+        job.refresh_from_db()
+        self.assertEqual((job.object_type_id, job.object_id), (self.script_type.pk, self.script.pk))
 
 
 class RecreateSchedulesTestCase(LegacyJobMixin, TestCase):
@@ -923,6 +946,46 @@ class RecreateSchedulesTestCase(LegacyJobMixin, TestCase):
         self.assertEqual(counts['outstanding'], 0)
         self.assertTrue(any('left its file' in warning for warning in warnings))
         self.migration.refresh_from_db()
+        self.assertTrue(self.migration.step_done(references.SCHEDULES_STEP))
+
+    def test_a_project_deleted_after_activation_lets_the_migration_complete(self):
+        history = self.legacy_job()
+        schedule = self.legacy_schedule(scheduled=self.future())
+        self.cross_over()
+        project = self.plugin_script().project
+        project.delete()
+
+        MigrationReferencesJob.enqueue(immediate=True)
+
+        self.migration.refresh_from_db()
+        self.assertTrue(cleanup.ready(self.migration))
+        self.assertFalse(self.new_jobs().exists())
+        left = [warning for warning in self.migration.warnings if project.key in warning]
+        self.assertTrue(any(f'Custom Script {self.script.pk} was left' in warning for warning in left))
+        self.assertTrue(any(f'(Job {schedule.pk})' in warning and 'by hand' in warning for warning in left))
+
+        counts = cleanup.retire_legacy(self.migration)
+
+        self.assertEqual((counts['retained'], counts['blocked']), (1, 0))
+        self.migration.refresh_from_db()
+        self.assertEqual(self.migration.state, MigrationStateChoices.MIGRATED)
+        for job in (history, schedule):
+            job.refresh_from_db()
+            self.assertEqual((job.object_type_id, job.object_id), (self.script_type.pk, self.script.pk))
+
+    def test_a_project_recreated_under_its_key_does_not_hold_the_steps_open(self):
+        self.legacy_job()
+        self.legacy_schedule(scheduled=self.future())
+        self.cross_over()
+        self.recreate_project(self.plugin_script().project)
+
+        jobs = references.repoint_job_history(self.migration)
+        schedules = references.recreate_schedules(self.migration)
+
+        self.assertEqual(jobs['outstanding'], 0)
+        self.assertEqual(schedules, {'recreated': 0, 'skipped': 1, 'shifted': 0, 'outstanding': 0})
+        self.migration.refresh_from_db()
+        self.assertTrue(self.migration.step_done(references.HISTORY_STEP))
         self.assertTrue(self.migration.step_done(references.SCHEDULES_STEP))
 
     def test_an_occurrence_a_worker_took_is_not_recreated(self):

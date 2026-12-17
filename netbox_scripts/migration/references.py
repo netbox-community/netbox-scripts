@@ -82,7 +82,7 @@ def repoint_event_rules(run):
     Records each warning on the run as it arises, and returns the counts, or the recorded counts
     unchanged once the step has completed. A rule that cannot be moved is left disabled, named in a
     warning, and leaves the step incomplete so a later run covers it. Raises CutoverRefused until
-    every migrated Project is serving a revision.
+    every remaining migrated Project is serving a revision.
     """
     from extras.models import EventRule
 
@@ -190,19 +190,21 @@ def repoint_permissions(run):
 @serialized_migration_step
 def repoint_job_history(run):
     """
-    Move the built-in Custom Scripts' Job history onto the Scripts that replaced them.
+    Move finished built-in Custom Script Jobs to their replacement Scripts.
 
-    Records each warning on the run as it arises, and returns the counts, or the recorded counts
-    unchanged once the step has completed. A job whose script does not resolve, or that is still
-    waiting or running, is left where it is, reported, and leaves the step incomplete so a later run
-    covers it. A job naming a module, or a class that left its file, has no counterpart at all and
-    does not. Raises CutoverRefused until every migrated Project is serving a revision.
+    Waiting or running Jobs with a replacement and unresolved Scripts whose
+    Projects still exist keep the step open. History for modules, departed
+    classes and deleted Projects stays in place without blocking completion.
+
+    Record warnings as they arise and return the recorded counts on subsequent
+    calls. Raise CutoverRefused until every remaining migrated Project serves
+    a revision.
     """
     _require_serving(run)
     if run.step_done(HISTORY_STEP):
         return run.recorded_counts(HISTORY_STEP)
 
-    resolved, _unresolved = mapping.resolve_scripts(mapping.recorded(run))
+    resolved, unresolved = mapping.resolve_scripts(mapping.recorded(run))
     legacy = _legacy_type('extras.script')
     target = _plugin_types()['extras.script']
     counts = {'moved': 0, 'unresolved': 0, 'modules': 0, 'outstanding': 0, 'unfinished': 0}
@@ -221,6 +223,7 @@ def repoint_job_history(run):
         Job.objects.filter(object_type=legacy).order_by('object_id').values_list('object_id', flat=True).distinct()
     )
     mapped = _mapped_script_keys(run)
+    deleted = _deleted_project_scripts(run, unresolved)
     for legacy_pk in stranded:
         if legacy_pk in resolved:
             counts['unfinished'] += 1
@@ -245,6 +248,16 @@ def repoint_job_history(run):
                 ]
             )
             continue
+        if project_key := deleted.get(legacy_pk):
+            run.record_warnings(
+                [
+                    _(
+                        'Job history for built-in Custom Script {key} was left where it is, because its replacement '
+                        'Script Project {project} was deleted.'
+                    ).format(key=legacy_pk, project=project_key)
+                ]
+            )
+            continue
         counts['outstanding'] += 1
         run.record_warnings(
             [
@@ -265,8 +278,8 @@ def repoint_job_history(run):
             ]
         )
     if counts['outstanding'] or counts['unfinished']:
-        # A module Job and a departed class's history are excluded, because no plugin row will
-        # ever hold either one and the step could then never complete.
+        # A module Job and the history of a departed class or a deleted Project are excluded, because no
+        # plugin row will ever hold them and the step could then never complete.
         return counts
     run.record_step(HISTORY_STEP, counts=counts)
     return counts
@@ -282,14 +295,15 @@ def recreate_schedules(run):
     inside the transaction that creates it. Anything that cannot be replayed is reported and
     skipped, and the part of that a later pass is meant to pick up once the operator has fixed it
     counts as outstanding, which leaves the step incomplete. Raises CutoverRefused until every
-    migrated Project is serving a revision.
+    remaining migrated Project is serving a revision.
     """
     _require_serving(run)
     if run.step_done(SCHEDULES_STEP):
         return run.recorded_counts(SCHEDULES_STEP)
 
-    resolved, _unresolved = mapping.resolve_scripts(mapping.recorded(run))
+    resolved, unresolved = mapping.resolve_scripts(mapping.recorded(run))
     mapped = _mapped_script_keys(run)
+    deleted = _deleted_project_scripts(run, unresolved)
     recreated = run.journal.setdefault('recreated_schedules', {})
     counts = {'recreated': 0, 'skipped': 0, 'shifted': 0, 'outstanding': 0}
     for entry in run.journal.get('schedules', []):
@@ -366,6 +380,19 @@ def recreate_schedules(run):
         script = resolved.get(entry['legacy_script_pk'])
         if script is None:
             counts['skipped'] += 1
+            if project_key := deleted.get(entry['legacy_script_pk']):
+                run.record_warnings(
+                    [
+                        _(
+                            'Schedule "{name}" (Job {pk}) for built-in Custom Script {key} was not recreated because '
+                            'Script Project {project} was deleted. Once the schedules step has completed, schedule '
+                            'the run again by hand if it is still missing and needed.'
+                        ).format(
+                            pk=entry['job_pk'], name=entry['name'], key=entry['legacy_script_pk'], project=project_key
+                        )
+                    ]
+                )
+                continue
             if entry['legacy_script_pk'] in mapped:
                 counts['outstanding'] += 1
                 run.record_warnings(
@@ -580,6 +607,15 @@ def _mapped_script_keys(run):
     # so no repair and no re-run ever brings it back, and holding a step open for one would leave
     # a migration that can never close.
     return {entry['legacy_pk'] for entry in mapping.recorded(run)['scripts']}
+
+
+def _deleted_project_scripts(run, unresolved):
+    """Map unresolved built-in Script IDs to their deleted Project keys."""
+    if not unresolved:
+        return {}
+
+    present = cutover.mapped_projects_present(run)
+    return {entry['legacy_pk']: entry['project_key'] for entry in unresolved if entry['project_key'] not in present}
 
 
 def _require_activated(run):

@@ -461,14 +461,29 @@ Activation leaves the new Project unchanged and records
 `is not the Project the cutover recorded, so it was not activated` as its
 outcome.
 
-If the original Project is deleted before **Repoint references** runs, the
-built-in Scripts mapped to it keep their Job history, the Event Rules that
-run them stay disabled, and their captured runs are not recreated. These
-unresolved references keep **Repoint references** from completing. Once
-activation has recorded the key, Verify lists it as serving no revision.
+If the original Project is deleted before **Repoint references**, its
+built-in Scripts keep their Job history. **Clean up** retains the modules
+that hold this history.
+
+Event Rules that still target these Scripts remain disabled and keep
+**Repoint references** open until you repoint them at a Script or delete
+them.
 
 Maps recorded by earlier plugin versions identify Projects by key only and
-continue to use the Project currently holding each key.
+continue to use the Project currently holding each key. If you intend a
+replacement Project to receive the original Script's history and schedules,
+recreate and activate it under the original key before repointing.
+
+Completed reference steps do not run again. Recreating a Project later
+may leave references that require manual attention during
+[cleanup](#clean-up-built-in-modules).
+
+Once `recreate_schedules` has completed, review the warnings and schedule
+any missing runs you still need by hand. Check for existing recurring
+runs before scheduling a replacement.
+
+Verify reports the missing Project as serving no revision once activation
+has recorded its key.
 
 A pass that reaches its Job timeout stops there, and its Job ends as
 **Errored**. Projects it finished before the timeout keep the changes it made,
@@ -599,9 +614,10 @@ present but serves no revision.
 The results distinguish two kinds of retained work.
 
 **Retained** modules do not keep migration open. They hold module-level Job
-history or history for classes no longer published by their source. There is
-no replacement identity for that history. Keep it unless you have made a
-separate retention decision.
+history, history for classes no longer published by their source, or history
+for Scripts whose replacement Project was deleted. There is no replacement
+identity for that history. Keep it unless you have made a separate retention
+decision.
 
 **Blocked** modules keep migration open. They have waiting or running built-in
 Jobs, unresolved or retired replacement Scripts, remaining Job history,

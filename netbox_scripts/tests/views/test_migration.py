@@ -1323,7 +1323,8 @@ class MigrationTriggerTestCase(ObjectPermissionTestMixin, TestCase):
         body = self.client.get(self.url('migration_cleanup')).content.decode()
 
         for phrase in (
-            'module-level Job history or history for classes no longer published by their source are retained',
+            'module-level Job history, history for classes no longer published by their source,',
+            'or history for Scripts whose replacement Project was deleted are retained',
             'unless you have made a separate retention decision',
             'A module with waiting or running built-in Jobs is blocked, even when it also holds retained history',
             'Migration completes when no blockers remain, even if some modules are retained',

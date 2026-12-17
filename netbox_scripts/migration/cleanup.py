@@ -86,11 +86,11 @@ def _delete_modules(run):
             ]
         )
     resolved, unresolved = mapping.resolve_scripts(plugin_map)
-    # Deleting a migrated Project destroys the plugin-side Job history with it, so it is the
-    # operator saying they do not want it. Holding its modules for a replacement that will never
-    # resolve would leave a run nothing could close, and the refusals below still apply per module.
+    # A deleted Project has no replacement. Its modules can be removed unless
+    # they still hold history or references that cleanup must preserve.
     absent = {entry['project_key'] for entry in mine} - cutover.mapped_projects_present(run)
     stranded = {entry['legacy_module_pk']: 'unresolved' for entry in unresolved if entry['project_key'] not in absent}
+    stranded.update({entry['legacy_pk']: 'deleted' for entry in mine if entry['project_key'] in absent})
     for entry in plugin_map['scripts']:
         if entry['project_key'] in absent:
             continue
@@ -115,7 +115,8 @@ def _refusal_for(run, module, references, stranded):
     """
     Record why one module cannot be deleted, and return 'retained' or 'blocked', or None when it can be.
 
-    stranded is 'unresolved', 'retired' or None, naming what the module's classes resolve to.
+    stranded is 'deleted' if the mapped Project is gone, 'unresolved' if no replacement Script resolves, 'retired' if
+    the replacement Script is retired, or None otherwise.
     """
     # Retained history must not hide a run that is still waiting or executing.
     if references['unfinished_jobs']:
@@ -151,7 +152,7 @@ def _refusal_for(run, module, references, stranded):
             'would leave that script unable to run at all. Activate a revision that publishes it, then run '
             'this again.'
         )
-    elif references['live_script_jobs']:
+    elif references['live_script_jobs'] and stranded != 'deleted':
         refusal = 'blocked'
         message = _(
             'Built-in script module {name} still has Custom Script Jobs. The reference pass has completed and '
@@ -163,6 +164,13 @@ def _refusal_for(run, module, references, stranded):
         message = _(
             'Built-in script module {name} is still named by an Event Rule. The reference pass has completed '
             'and will not move it. Repoint the rule or delete it by hand, then run Clean up again.'
+        )
+    # After the rule refusal, because an operator can still repoint or delete the rule.
+    elif stranded == 'deleted' and references['live_script_jobs']:
+        refusal = 'retained'
+        message = _(
+            'Built-in script module {name} holds Job history for Scripts whose replacement Script Project was '
+            'deleted, so it stays where it is.'
         )
     else:
         return None

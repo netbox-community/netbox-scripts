@@ -106,17 +106,31 @@ class ActivateStagedTestCase(LegacySourceMixin, TestCase):
                 raise ActivationError('the backend refused')
             return real_activate(target, **kwargs)
 
-        with mock.patch.object(activation, 'activate_revision', side_effect=fail_for_target):
+        with (
+            mock.patch.object(activation, 'activate_revision', side_effect=fail_for_target),
+            self.assertLogs('netbox.plugins.netbox_scripts.migration', 'WARNING') as logs,
+        ):
             results = cutover.activate_staged(self.migration)
 
         outcome = next(item for item in results if item['project_key'] == project.key)
-        self.assertTrue(outcome['outcome'].startswith('could not be activated: '))
-        self.assertIn('the backend refused', outcome['outcome'])
+        self.assertEqual(outcome['outcome'], 'could not be activated: check the server logs for details')
+        self.assertEqual(
+            logs.output,
+            [
+                (
+                    f'WARNING:netbox.plugins.netbox_scripts.migration:Revision {revision.pk} of Script Project '
+                    f"{project.pk} cannot be activated: ActivationError('the backend refused')"
+                )
+            ],
+        )
         self.assertEqual(outcome['revision_pk'], revision.pk)
         project.refresh_from_db()
         self.assertIsNone(project.active_revision_id)
         # Its sibling still activated, so one project's activation failure does not stop the pass.
         self.assertEqual(len([item for item in results if item['outcome'] == 'activated']), 1)
+        self.migration.refresh_from_db()
+        recorded = self.migration.journal['steps'][cutover.ACTIVATE_STEP]['projects']
+        self.assertEqual(self.outcome(recorded, project), 'could not be activated: check the server logs for details')
 
     def test_a_backend_failure_records_a_fixed_outcome_and_logs_its_cause(self):
         self.stage_and_validate()
@@ -146,19 +160,26 @@ class ActivateStagedTestCase(LegacySourceMixin, TestCase):
         recorded = self.migration.journal['steps'][cutover.ACTIVATE_STEP]['projects']
         self.assertEqual(self.outcome(recorded, project), 'could not be activated: a storage error occurred')
 
-    def test_a_missing_stored_tree_keeps_its_descriptive_outcome(self):
+    def test_a_missing_stored_tree_records_a_fixed_outcome(self):
         self.stage_and_validate()
         project = self.project_for(ProjectSourceTypeChoices.UPLOAD)
-        revision = project.revisions.get()
         with (
             mock.patch.object(config.get_storage(), 'open', side_effect=FileNotFoundError),
-            self.assertNoLogs('netbox.plugins.netbox_scripts.migration', 'ERROR'),
+            self.assertLogs('netbox.plugins.netbox_scripts.migration', 'WARNING') as logs,
         ):
             results = cutover.activate_staged(self.migration)
 
+        self.assertEqual(self.outcome(results, project), 'could not be activated: check the server logs for details')
         self.assertEqual(
-            self.outcome(results, project),
-            f'could not be activated: The stored revision {revision.short_digest} is missing.',
+            logs.output,
+            [
+                (
+                    f'WARNING:netbox.plugins.netbox_scripts.migration:Revision {revision.pk} of Script Project '
+                    f"{revision.project_id} cannot be activated: RevisionCorruptError('The stored revision "
+                    f"{revision.short_digest} is missing.')"
+                )
+                for revision in ScriptProjectRevision.objects.order_by('project__key')
+            ],
         )
 
     def test_an_unwrapped_os_error_records_the_fixed_outcome(self):
@@ -203,7 +224,7 @@ class ActivateStagedTestCase(LegacySourceMixin, TestCase):
 
         with (
             mock.patch.object(activation, 'activate_revision', side_effect=delete_then_fail),
-            self.assertNoLogs('netbox.plugins.netbox_scripts.migration', 'ERROR'),
+            self.assertNoLogs('netbox.plugins.netbox_scripts.migration', 'WARNING'),
         ):
             results = cutover.activate_staged(self.migration)
 
@@ -347,14 +368,13 @@ class ActivateStagedTestCase(LegacySourceMixin, TestCase):
     def test_the_job_reports_a_missing_stored_tree_with_one_period(self):
         self.stage_and_validate()
         project = self.project_for(ProjectSourceTypeChoices.UPLOAD)
-        revision = project.revisions.get()
         with mock.patch.object(config.get_storage(), 'open', side_effect=FileNotFoundError):
             job = MigrationActivationJob.enqueue(immediate=True)
 
         job.refresh_from_db()
-        outcome = f'could not be activated: The stored revision {revision.short_digest} is missing.'
+        outcome = 'could not be activated: check the server logs for details'
         self.assertEqual(self.outcome(job.data['projects'], project), outcome)
-        self.assertIn(f'Project {project.key} {outcome}', [entry['message'] for entry in job.log_entries])
+        self.assertIn(f'Project {project.key} {outcome}.', [entry['message'] for entry in job.log_entries])
 
     def test_the_job_reports_a_project_deleted_during_the_pass_without_an_error(self):
         self.stage_and_validate()

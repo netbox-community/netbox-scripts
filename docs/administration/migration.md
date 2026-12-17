@@ -448,11 +448,14 @@ checks the Projects again and can make further changes.
 A storage backend error is recorded as a fixed outcome instead of the error's
 own text, which can name server paths. The server log keeps the original error
 with its traceback under the `netbox.plugins.netbox_scripts.migration` logger.
-A missing or damaged stored revision keeps its own outcome.
+A refused activation, such as for a missing or damaged stored revision, records
+`could not be activated: check the server logs for details`, and the server
+log keeps the original error as a warning under the same logger.
 
 When the pass detects that a Project no longer exists, it records
-`no longer exists, nothing to activate` as the outcome, without logging
-an error for the deletion. The summary counts only Projects that still exist.
+`no longer exists, nothing to activate` as the outcome without logging
+a warning or an error for the deletion. The summary counts only Projects that
+still exist.
 
 Cutover records the identity of each mapped Project, and activation and the
 later passes use only those Projects. If a Project is deleted after cutover

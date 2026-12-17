@@ -156,11 +156,14 @@ verdict gets a fixed message in the Job's log as well, with the original under
 `netbox.plugins.netbox_scripts.jobs`. Reconciliation, Script File refresh and
 Script run Jobs report such a failure the same way. The run page does too when
 it cannot load a Script, with the original under
-`netbox.plugins.netbox_scripts.views`. On these surfaces, a missing or damaged
-stored revision keeps its own message. A missing revision is identified by the
-first 12 characters of its digest. A damaged revision also lists up to three
-affected Project-relative file paths, shortening long ones in the middle, with
-a count of any remaining files. Individual file errors name the
+`netbox.plugins.netbox_scripts.views`. A refused activation, such as for a
+missing or damaged stored revision, also gets a fixed message in the validation
+Job's log, with the original logged as a warning under
+`netbox.plugins.netbox_scripts.jobs`. On the other surfaces, a missing or
+damaged stored revision keeps its own message. A missing revision is identified
+by the first 12 characters of its digest. A damaged revision also lists up to
+three affected Project-relative file paths, shortening long ones in the middle,
+with a count of any remaining files. Individual file errors name the
 Project-relative path. The server log records the full storage location under
 `netbox.plugins.netbox_scripts.storage`, including all mismatch details for
 damaged revisions.

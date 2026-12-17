@@ -1,4 +1,3 @@
-import logging
 import tempfile
 import uuid
 from datetime import timedelta
@@ -737,7 +736,7 @@ class ScriptProjectAPIViewTestCase(PluginAPIViewTestCases.APIViewTestCase):
         project = ScriptProject.objects.get(key='project-1')
         revision = self.staged(project, RevisionStatusChoices.VALID, [record()])
 
-        for failure in (ActivationError('/srv/private refused'), RevisionCorruptError('/srv/private damaged')):
+        for failure in (ActivationError('/srv/private\nrefused'), RevisionCorruptError('/srv/private damaged')):
             with self.subTest(failure=type(failure).__name__):
                 with (
                     mock.patch.object(store, 'verify_revision_tree', side_effect=failure),
@@ -747,9 +746,15 @@ class ScriptProjectAPIViewTestCase(PluginAPIViewTestCases.APIViewTestCase):
                 self.assertEqual(response.status_code, status.HTTP_409_CONFLICT)
                 self.assertEqual(response.data['detail'], 'The revision cannot be activated.')
                 self.assertNotIn('private', str(response.data))
-                self.assertIn('private', logs.output[0])
-                self.assertEqual(logs.records[0].levelno, logging.WARNING)
-                self.assertIsNone(logs.records[0].exc_info)
+                self.assertEqual(
+                    logs.output,
+                    [
+                        (
+                            f'WARNING:netbox.plugins.netbox_scripts.api:Revision {revision.pk} of Script Project '
+                            f'{project.pk} cannot be activated: {failure!r}'
+                        )
+                    ],
+                )
         project.refresh_from_db()
         self.assertIsNone(project.active_revision_id)
 

@@ -2163,7 +2163,7 @@ class RevisionValidationJobTestCase(ValidationTestMixin, TestCase):
 
         with (
             mock.patch.object(service, 'project_lock', clean_up_then_lock),
-            self.assertNoLogs('netbox.plugins.netbox_scripts.jobs', 'ERROR'),
+            self.assertNoLogs('netbox.plugins.netbox_scripts.jobs', 'WARNING'),
             self.assertLogs('netbox.plugins.netbox_scripts.storage', 'WARNING') as stored,
         ):
             job = RevisionValidationJob.enqueue(immediate=True, revision_pk=revision.pk)
@@ -2574,6 +2574,80 @@ class RevisionValidationJobTestCase(ValidationTestMixin, TestCase):
         self.assertIn(f'The revision validated but could not be activated: {STORAGE_REASON}', messages)
         self.assertNotIn('/srv/netbox/private', str(runner.job.log_entries))
         self.assertIs(logged.records[0].exc_info[1].__cause__, error)
+
+    def test_an_activation_refusal_fails_the_job_with_a_fixed_message(self):
+        self.declare('deploy.py')
+        revision = validate_revision(self.stage(SCRIPT_FILES), job=self.job)
+        ScriptProjectRevision.objects.filter(pk=revision.pk).update(discovered_scripts={})
+        ScriptProject.objects.filter(pk=self.project.pk).update(
+            activation_policy=ActivationPolicyChoices.AUTOMATIC_IF_VALID
+        )
+        runner = RevisionValidationJob(self.make_job())
+
+        with (
+            self.assertLogs('netbox.plugins.netbox_scripts.jobs', 'WARNING') as logs,
+            self.assertRaises(JobFailed),
+        ):
+            runner.run(revision_pk=revision.pk)
+
+        self.assertEqual(
+            [entry['message'] for entry in runner.job.log_entries],
+            [
+                'The revision validated as valid.',
+                'The revision validated but could not be activated. Check the server logs for details.',
+            ],
+        )
+        self.assertEqual(
+            logs.output,
+            [
+                (
+                    f'WARNING:netbox.plugins.netbox_scripts.jobs:Revision {revision.pk} of Script Project '
+                    f"{self.project.pk} cannot be activated: ActivationError('Revision {revision.pk} cannot be "
+                    "activated, its recorded Scripts are unusable: The discovered scripts must be a list.')"
+                )
+            ],
+        )
+        revision.refresh_from_db()
+        self.assertEqual(revision.status, RevisionStatusChoices.VALID)
+        self.project.refresh_from_db()
+        self.assertIsNone(self.project.active_revision_id)
+
+    def test_a_missing_stored_tree_fails_the_job_with_a_fixed_message(self):
+        self.declare('deploy.py')
+        revision = validate_revision(self.stage(SCRIPT_FILES), job=self.job)
+        ScriptProject.objects.filter(pk=self.project.pk).update(
+            activation_policy=ActivationPolicyChoices.AUTOMATIC_IF_VALID
+        )
+        runner = RevisionValidationJob(self.make_job())
+
+        with (
+            mock.patch.object(config.get_storage(), 'open', side_effect=FileNotFoundError),
+            self.assertLogs('netbox.plugins.netbox_scripts.jobs', 'WARNING') as logs,
+            self.assertRaises(JobFailed),
+        ):
+            runner.run(revision_pk=revision.pk)
+
+        self.assertEqual(
+            [entry['message'] for entry in runner.job.log_entries],
+            [
+                'The revision validated as valid.',
+                'The revision validated but could not be activated. Check the server logs for details.',
+            ],
+        )
+        self.assertEqual(
+            logs.output,
+            [
+                (
+                    f'WARNING:netbox.plugins.netbox_scripts.jobs:Revision {revision.pk} of Script Project '
+                    f"{self.project.pk} cannot be activated: RevisionCorruptError('The stored revision "
+                    f"{revision.short_digest} is missing.')"
+                )
+            ],
+        )
+        revision.refresh_from_db()
+        self.assertEqual(revision.status, RevisionStatusChoices.VALID)
+        self.project.refresh_from_db()
+        self.assertIsNone(self.project.active_revision_id)
 
     def test_an_invalid_verdict_completes_the_job(self):
         self.declare('deploy.py')

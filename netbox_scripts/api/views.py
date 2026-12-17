@@ -418,7 +418,7 @@ class ScriptProjectViewSet(ProjectLockOrderMixin, NetBoxModelViewSet):
             except (ActivationError, RevisionCorruptError) as error:
                 # Expected refusals: the revision cannot be activated, or its stored tree no longer matches.
                 logger.warning(
-                    'Revision %s of Script Project %s cannot be activated: %s', revision.pk, project.pk, error
+                    'Revision %s of Script Project %s cannot be activated: %r', revision.pk, project.pk, error
                 )
                 return Response({'detail': _('The revision cannot be activated.')}, status=status.HTTP_409_CONFLICT)
             except (StorageError, OSError) as error:

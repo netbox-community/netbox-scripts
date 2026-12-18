@@ -1,4 +1,6 @@
-__all__ = ('AbortScript',)
+from django.core.exceptions import ValidationError
+
+__all__ = ('AbortScript', 'ValidationError')
 
 
 class AbortScript(Exception):

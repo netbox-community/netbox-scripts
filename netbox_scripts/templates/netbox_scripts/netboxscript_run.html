@@ -61,7 +61,6 @@ Context:
           enctype="multipart/form-data"
           class="object-edit object-edit--with-sticky-actions mt-5">
       {% csrf_token %}
-      {% render_errors form %}
       {% for group, fields in instance.get_fieldsets %}
         {% if fields %}
           <div class="field-group mb-5" role="group" aria-label="{{ group }}">

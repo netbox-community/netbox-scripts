@@ -6,7 +6,7 @@ variable classes, logging vocabulary, and exceptions.
 """
 
 from .base import BaseScript, Script
-from .exceptions import AbortScript
+from .exceptions import AbortScript, ValidationError
 from .logging import LogLevelChoices
 from .variables import (
     BooleanVar,
@@ -48,4 +48,5 @@ __all__ = (
     'ScriptVariable',
     'StringVar',
     'TextVar',
+    'ValidationError',
 )

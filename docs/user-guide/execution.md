@@ -8,7 +8,9 @@ and records its log and output.
 
 Choose **Run**, fill in the Script's variables and execution settings, and
 submit the form. The variables use the Script's fieldsets when defined.
-Submitting opens the queued Job's result page.
+A Script can use the experimental [input validation hook](authoring.md#validating-inputs)
+to check related values. If validation fails, correct the errors on the form
+and submit it again. A successful submission opens the queued Job's result page.
 
 The **Run** button is disabled when the Script is disabled or retired, its
 Project is disabled, or the Project has no active revision.
@@ -283,8 +285,8 @@ A timestamp without one is interpreted in NetBox's configured timezone.
 See [Schedule a run](#schedule-a-run).
 
 The endpoint validates `data` through the same form as the run page. Invalid
-values return HTTP 400 with the affected variable named. An accepted request
-returns the Job with HTTP 201:
+inputs return HTTP 400. Field errors use the variable name as the key.
+General errors use `__all__`. An accepted request returns the Job with HTTP 201:
 
 ```json
 {
@@ -323,7 +325,7 @@ while both are installed. Its arguments correspond to the built-in command's:
 |---|---|
 | `script`, as `module.ClassName` | Use `project:module.ClassName`. Omit the Project when the name identifies one Script. Ambiguous names are rejected with the candidates listed. |
 | `--commit` | Same option. |
-| `--data '<json>'` | Same option. Values are validated through the Script's form, with invalid variables named in the error. |
+| `--data '<json>'` | Same option. The Script's form validates the inputs. Field errors include the variable name. General errors appear without a prefix. |
 | `--user <name>` | Unknown names are rejected instead of falling back to the first superuser. Omitting the option still uses the first superuser. |
 | `--loglevel <level>` | Uses the plugin's levels: `debug`, `info`, `success`, `warning` and `failure`, rather than the built-in command's `error` and `critical`. |
 

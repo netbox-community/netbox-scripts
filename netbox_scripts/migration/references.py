@@ -558,7 +558,7 @@ def _recreate(run, entry, script, schedule_at, user, recreated):
                     restrict_form_fields(form, user)
                 # Formatting the Script's validation messages can itself raise an unexpected exception.
                 if not form.is_valid():
-                    raise ValidationError([f'{field}: {", ".join(errors)}' for field, errors in form.errors.items()])
+                    raise ValidationError(form.formatted_errors())
                 input_summary = summarize_inputs(instance, form)
             except ValidationError as invalid:
                 # Formatted here, so a message that cannot be formatted is an unexpected error, not rejected input.

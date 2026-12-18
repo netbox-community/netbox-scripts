@@ -186,6 +186,10 @@ the user can view, so the example checks every interface's site before acting on
 any. With `required=False`, an empty selection reaches `run()` as an empty
 queryset.
 
+[`validate_inputs()`](#validating-inputs) can make the same check while the user
+is still on the form, before the run is queued. Keep the check in `run()` as
+well, since Event Rule runs skip the hook.
+
 The advanced selector does not follow `$` references, so this example leaves it
 off the dependent field.
 
@@ -301,6 +305,66 @@ def run(self, data, commit):
         self.log_info(f'Started by the rule {self.event["event_rule"]}.')
 ```
 
+## Validating inputs
+
+!!! warning "Experimental feature"
+
+    The name or signature of `validate_inputs()` may change in a future release.
+    We may also remove the hook if we encounter unexpected issues.
+
+Use `validate_inputs(self, data)` to check values that depend on each other.
+For example, both VLAN IDs below can be valid even when the range is reversed.
+Raise `ValidationError` to let the user correct the range before a Job is created.
+
+```python
+from netbox_scripts import IntegerVar, Script, ValidationError
+
+
+class AllocateVLANs(Script):
+    first_vlan = IntegerVar(min_value=1, max_value=4094)
+    last_vlan = IntegerVar(min_value=1, max_value=4094)
+
+    def validate_inputs(self, data):
+        if data['last_vlan'] < data['first_vlan']:
+            raise ValidationError({'last_vlan': 'The last VLAN must not precede the first.'})
+
+    def run(self, data, commit): ...
+```
+
+The plugin re-exports Django's `ValidationError`. Pass a dictionary keyed by
+variable name to show an error beside an input. For a general error, raise
+`ValidationError('The selected combination is not supported.')`. To report both
+at once, use Django's `NON_FIELD_ERRORS` key in the dictionary.
+
+NetBox shows general errors as toasts. If no fieldset lists a variable, its
+error appears in a toast with the variable's label. The REST API returns HTTP
+400 and groups general errors under `__all__`. The `runcustomscript` command
+prints general errors without a field name.
+
+The hook runs after the form passes its other checks. It receives the cleaned
+Script variables, excluding execution settings. Return normally to accept the
+submission. Scripts that omit the hook need no additional validation code.
+
+- The run page, REST API and `runcustomscript` check inputs at submission.
+- Scheduled and recurring runs reuse those inputs without repeating the check.
+  Migration checks each schedule it recreates and skips rejected schedules
+  with a warning.
+- Event Rules bypass the form. Keep checks that must hold at execution time
+  in `run()`.
+
+Keep the hook fast and free of side effects. It runs on a separate Script
+instance before the Job exists. Neither `self.request` nor `self.event` is
+available. Treat `data` as read-only, including lists and other mutable values.
+You can read uploaded files, but leave them open. A `with` block closes
+the upload, as does an `io.TextIOWrapper` unless you call `detach()` on
+the wrapper before returning. After successful validation, the plugin
+restores each file's position.
+
+The plugin reserves `validate_inputs`, including for Scripts that use
+[legacy imports](#legacy-scripts). Rename any variable or unrelated helper
+with that name before upgrading. NetBox's built-in Custom Scripts do not call
+this hook.
+
 ## Aborting a script
 
 Raise `AbortScript` to stop execution with an explanatory message:
@@ -395,6 +459,7 @@ tries to run the Script. It rejects:
 - Variable names that conflict with run form fields, such as `_commit`, or
   Script properties. These are the [Meta attributes](#meta-attributes),
   `module`, `class_name`, `full_name` and `scheduling_offered`.
+- A variable named `validate_inputs`, which the input hook reserves.
 - `Meta.fieldsets` entries that do not name declared variables.
 - A `Meta.name` longer than 255 characters.
 
@@ -432,8 +497,11 @@ The plugin reimplements the built-in authoring API, with these differences:
 - A custom `ScriptVariable` can declare `field_attrs` at class level. Each
   instance receives its own copy, preventing labels or defaults from leaking
   between declarations.
-- `ScriptVariable`, `AbortScript` and `LogLevelChoices` are public imports from
-  the plugin's API, rather than being spread across unrelated modules.
+- The experimental [`validate_inputs()` hook](#validating-inputs) lets a Script
+  check inputs before a Job is created.
+- `ScriptVariable`, `AbortScript`, `ValidationError` and `LogLevelChoices` are
+  public imports from the plugin's API, rather than being spread across
+  unrelated modules.
 - Storage-coupled members `filename`, `source`, `findsource()` and
   `get_module_and_script` are absent. Discovery uses Project, logical module
   path and class identity instead.
@@ -505,7 +573,8 @@ from netbox_scripts.scripts import Script, StringVar
 
 ### Compatibility scope
 
-The stability guarantee covers the authoring API documented here. Scripts can
-also import other modules available in the NetBox environment, but those APIs
-are outside the plugin's guarantee. Undocumented NetBox imports may break on a
-NetBox upgrade even when this plugin has not changed.
+The stability guarantee covers the authoring API documented here, except for
+APIs introduced as experimental. Scripts can also import other modules
+available in the NetBox environment, but those APIs are outside the plugin's
+guarantee. Undocumented NetBox imports may break on a NetBox upgrade even when
+this plugin has not changed.

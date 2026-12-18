@@ -191,7 +191,7 @@ def _job_timeout(cls):
 
 
 def _require_free_variable_names(cls):
-    """Refuse a class whose variables would replace a run-form field or shadow a Script property."""
+    """Reject variables that shadow run-form fields, Script properties or the input validation hook."""
     reserved = sorted(RESERVED_VARIABLE_NAMES.intersection(cls._get_declared_vars()))
     if reserved:
         raise ScriptMetadataError(

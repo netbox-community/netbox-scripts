@@ -19,7 +19,7 @@ from netbox_scripts.runtime.exceptions import LocalCacheError, ScriptFileImportE
 from netbox_scripts.scripts import BaseScript
 from netbox_scripts.storage import service
 from netbox_scripts.tests.plugin_testing import PluginAPIViewTestCase
-from netbox_scripts.tests.views.test_run import CHECKS_A_PATH, TAKES_A_NAME, RunViewTestMixin
+from netbox_scripts.tests.views.test_run import CHECKS_A_PATH, CHECKS_A_RANGE, TAKES_A_NAME, RunViewTestMixin
 from users.models import ObjectPermission
 from utilities.datetime import local_now
 from utilities.testing import APITestCase
@@ -83,6 +83,25 @@ CLEANS_A_FILE = (
     b"    rows = LinesVar(label='Rows')\n\n"
     b'    def run(self, data, commit):\n'
     b"        return repr(data['rows'])\n"
+)
+
+# A variable whose own field reads the upload's header line and returns the upload, so the run reads on from row one.
+SKIPS_A_HEADER = (
+    b'from django import forms\n\n'
+    b'from netbox_scripts.scripts import FileVar, Script\n\n\n'
+    b'class HeaderSkippingField(forms.FileField):\n'
+    b'    def clean(self, data, initial=None):\n'
+    b'        upload = super().clean(data, initial)\n'
+    b'        upload.readline()\n'
+    b'        return upload\n\n\n'
+    b'class HeaderSkippingVar(FileVar):\n'
+    b'    form_field = HeaderSkippingField\n\n\n'
+    b'class ReadRows(Script):\n'
+    b'    class Meta:\n'
+    b"        name = 'Read Rows'\n\n"
+    b"    rows = HeaderSkippingVar(label='Rows')\n\n"
+    b'    def run(self, data, commit):\n'
+    b"        return data['rows'].read().decode()\n"
 )
 
 # Variables named after the five run parameters, told apart from them only by arriving as file parts.
@@ -259,6 +278,19 @@ class RunAPITestCase(RunViewTestMixin, PluginAPIViewTestCase, APITestCase):
         self.assertIn('label', response.data)
         self.assertFalse(Job.objects.filter(object_id=self.script.pk).exists())
 
+    def test_values_the_script_refuses_return_its_errors(self):
+        self.grant('view', 'run')
+        script = self.publish_elsewhere(CHECKS_A_RANGE)
+
+        response = self.post_run({'data': {'first_vlan': 1, 'last_vlan': 0}}, script=script)
+
+        self.assertHttpStatus(response, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(
+            response.data,
+            {'last_vlan': ['The last VLAN must not precede the first.'], '__all__': ['VLAN 1 cannot start a range.']},
+        )
+        self.assertFalse(Job.objects.filter(object_id=script.pk).exists())
+
     def test_an_object_the_user_cannot_view_is_refused_like_a_missing_one(self):
         self.grant('view', 'run')
         self.publish_prefix_selection()
@@ -320,6 +352,16 @@ class RunAPITestCase(RunViewTestMixin, PluginAPIViewTestCase, APITestCase):
         job.refresh_from_db()
 
         self.assertEqual(job.data['output'], "['leaf-01', 'leaf-02']")
+
+    def test_an_upload_its_field_read_into_reaches_the_run_where_the_field_left_it(self):
+        script = self.publish_elsewhere(SKIPS_A_HEADER)
+        self.grant('view', 'run')
+
+        job, queued = self.queued_run(script, {}, rows=SimpleUploadedFile('rows.csv', b'name\nedge-1\n'))
+        NetBoxScriptJob.handle(job, **job.data, **queued)
+        job.refresh_from_db()
+
+        self.assertEqual(job.data['output'], 'edge-1\n')
 
     def test_an_optional_file_variable_is_bound_when_given_and_may_be_omitted(self):
         # Omitting it alone passes either way, so the supplied half is what gives this teeth.

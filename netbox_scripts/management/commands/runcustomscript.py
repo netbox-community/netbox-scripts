@@ -148,7 +148,7 @@ class Command(BaseCommand):
                 raise CommandError(_('--data must be a JSON object of variable values.'))
         form = instance.as_form(data)
         if not form.is_valid():
-            problems = '\n'.join(f'  {field}: {", ".join(errors)}' for field, errors in form.errors.items())
+            problems = '\n'.join(f'  {message}' for message in form.formatted_errors())
             raise CommandError(_('The supplied data is not valid:\n{problems}').format(problems=problems))
         values = dict(form.cleaned_data)
         for name in EXECUTION_PARAMETERS:

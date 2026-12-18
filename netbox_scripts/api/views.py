@@ -325,7 +325,7 @@ class ScriptProjectViewSet(ProjectLockOrderMixin, NetBoxModelViewSet):
                     # where the Script File serializer renders the value and label pair.
                     'discovery_status': declared[path].discovery_status if path in declared else None,
                 }
-                for path in project.declarable_script_files()
+                for path in sorted(available.union(declared))
             ],
         }
 

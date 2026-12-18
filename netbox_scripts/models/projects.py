@@ -555,30 +555,8 @@ class ScriptProject(PrimaryModel):
         # The detail view reads a field of it per panel row, and every caller reloads or wants it as is.
         return self.active_revision or self.latest_stored_revision()
 
-    def paths_awaiting_activation(self):
-        """Return the paths an activatable-or-pending accepted source holds that the served tree does not."""
-        # A declared path absent from the served tree is a fault or a wait, and only accepted source makes it a wait.
-        if self.active_revision_id is None or self.source_revision_id == self.active_revision_id:
-            return set()
-        current = self.current_revision
-        candidates = (
-            self.revisions.using(self._read_alias())
-            .filter(digest__isnull=False)
-            .exclude(status__in=UNSTORED_REVISION_STATUSES)
-            .exclude(status=RevisionStatusChoices.INVALID)
-        )
-        if self.source_revision_id is None:
-            # Legacy rows predate the accepted-source pointer.
-            source = candidates.order_by('-created').first()
-        else:
-            source = candidates.filter(pk=self.source_revision_id).first()
-        if current is None or source is None or source.pk == current.pk:
-            return set()
-        served = {entry['path'] for entry in current.manifest}
-        return {entry['path'] for entry in source.manifest} - served
-
     def _source_paths(self):
-        """Return every project-relative path of the source this project currently has."""
+        """Return every project-relative path of the source Script Files are selected from."""
         # A data source is readable before anything is staged, so it wins over the manifest.
         if self.source_type == ProjectSourceTypeChoices.DATA_SOURCE and self.data_source_id:
             # Only the paths, never the content: the selection form calls this on every render.
@@ -587,7 +565,7 @@ class ScriptProject(PrimaryModel):
                 for path in self.data_source.datafiles.values_list('path', flat=True)
                 if (relative := data_source_relative_path(path, self.data_path)) is not None
             ]
-        revision = self.current_revision
+        revision = self.latest_stored_revision()
         return [entry['path'] for entry in revision.manifest] if revision else []
 
     def _read_alias(self):

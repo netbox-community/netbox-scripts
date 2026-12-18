@@ -131,6 +131,31 @@ class ScriptFilesAPITestCase(APITestCase):
         self.assertFalse(entry['available'])
         self.assertTrue(entry['selected'])
 
+    def test_a_path_only_the_accepted_source_holds_can_be_selected(self):
+        self.allow_writes()
+        active = self.project.revisions.get()
+        ScriptProjectRevision.objects.filter(pk=active.pk).update(status=RevisionStatusChoices.ACTIVE)
+        accepted = ScriptProjectRevision.objects.create(
+            project=self.project,
+            digest='b' * 64,
+            manifest=[{'path': 'added.py', 'size': 1, 'sha256': 'a' * 64}],
+            status=RevisionStatusChoices.INVALID,
+        )
+        ScriptProject.objects.filter(pk=self.project.pk).update(active_revision=active, source_revision=accepted)
+
+        response = self.client.get(self.url(), **self.header)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            response.data['candidates'],
+            [{'path': 'added.py', 'selected': False, 'available': True, 'discovery_status': None}],
+        )
+        with mock.patch.object(ProjectScriptFileRefreshJob, 'enqueue_refresh') as enqueue:
+            response = self.client.put(self.url(), {'paths': ['added.py']}, format='json', **self.header)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertTrue(self.project.script_files.get(source_path='added.py').enabled)
+        self.assertEqual(enqueue.call_count, 1)
+
     def test_a_selection_cannot_create_on_change_permission_alone(self):
         self.add_permissions(
             'netbox_scripts.view_scriptproject',

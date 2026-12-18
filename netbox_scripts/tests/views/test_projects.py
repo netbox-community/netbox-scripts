@@ -744,6 +744,20 @@ class ScriptProjectSourceStateViewTestCase(ObjectPermissionTestMixin, DisabledBu
         for absent in ('scriptprojectrevision_add', 'scriptprojectrevision_edit'):
             self.assertNotIn(absent, body)
 
+    def test_the_history_tab_drops_the_quick_search_and_keeps_configure_table(self):
+        self.grant(ScriptProject, 'view')
+        self.grant(ScriptProjectRevision, 'view')
+        url = reverse('plugins:netbox_scripts:scriptproject_revisions', args=[self.project.pk])
+
+        response = self.client.get(url)
+
+        self.assertTemplateNotUsed(response, 'inc/table_controls_htmx.html')
+        config = response.context['table_config']
+        self.assertNotContains(response, 'id="quicksearch"')
+        self.assertContains(response, f'id="{config}"')
+        self.assertContains(response, f'data-bs-target="#{config}"')
+        self.assertContains(response, 'id="object-list-status"')
+
     def test_a_project_with_no_source_renders(self):
         self.grant(ScriptProject, 'view')
         bare = ScriptProject.objects.create(name='Bare State', key='bare-state')

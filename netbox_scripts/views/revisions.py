@@ -105,6 +105,7 @@ class ScriptProjectRevisionFilesView(generic.ObjectChildrenView):
 
     queryset = ScriptProjectRevision.objects.select_related('project')
     table = ScriptProjectRevisionFileTable
+    template_name = 'netbox_scripts/revision_table.html'
     actions = ()
     tab = ViewTab(
         label=_('Files'),

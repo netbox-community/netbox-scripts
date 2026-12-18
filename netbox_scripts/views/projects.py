@@ -301,6 +301,7 @@ class ScriptProjectRevisionsView(generic.ObjectChildrenView):
     queryset = ScriptProject.objects.select_related('data_source')
     child_model = ScriptProjectRevision
     table = ScriptProjectRevisionTable
+    template_name = 'netbox_scripts/revision_table.html'
     actions = ()
     tab = ViewTab(
         label=_('Revisions'),

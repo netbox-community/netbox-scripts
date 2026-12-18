@@ -319,9 +319,10 @@ class ScriptProjectFilesViewTestCase(ObjectPermissionTestMixin, DisabledButtonTe
 
         self.assertTemplateNotUsed(response, 'inc/table_controls_htmx.html')
         config = response.context['table_config']
-        body = response.content.decode()
-        self.assertIn(f'data-bs-target="#{config}"', body)
-        self.assertIn('id="object-list-status"', body)
+        self.assertNotContains(response, 'id="quicksearch"')
+        self.assertContains(response, f'id="{config}"')
+        self.assertContains(response, f'data-bs-target="#{config}"')
+        self.assertContains(response, 'id="object-list-status"')
 
     def test_a_revision_outside_the_grant_is_not_found(self):
         retired = retired_revision(self.project)
@@ -514,6 +515,16 @@ class ScriptProjectRevisionFilesViewTestCase(ObjectPermissionTestMixin, TestCase
         body = self.client.get(self.revision.get_absolute_url()).content.decode()
 
         self.assertIn(self.url(self.revision), body)
+
+    def test_the_tab_drops_the_quick_search_and_keeps_configure_table(self):
+        response = self.client.get(self.url(self.revision))
+
+        self.assertTemplateNotUsed(response, 'inc/table_controls_htmx.html')
+        config = response.context['table_config']
+        self.assertNotContains(response, 'id="quicksearch"')
+        self.assertContains(response, f'id="{config}"')
+        self.assertContains(response, f'data-bs-target="#{config}"')
+        self.assertContains(response, 'id="object-list-status"')
 
     def test_a_revision_holding_no_files_says_so(self):
         empty = ScriptProjectRevision.objects.create(project=self.project, digest='d' * 64)

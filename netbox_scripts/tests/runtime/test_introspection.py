@@ -139,9 +139,11 @@ class DescribeScriptTestCase(TestCase):
 
 
 class RunFormValidationTestCase(TestCase):
-    def test_the_reserved_names_list_every_run_form_field_and_script_property(self):
+    def test_reserved_names_cover_form_fields_script_properties_and_the_input_hook(self):
         properties = {name for name, attr in vars(BaseScript).items() if isinstance(attr, (classproperty, property))}
-        self.assertEqual(RESERVED_VARIABLE_NAMES, frozenset(ScriptForm.declared_fields) | properties)
+        self.assertEqual(
+            RESERVED_VARIABLE_NAMES, frozenset(ScriptForm.declared_fields) | properties | {'validate_inputs'}
+        )
         self.assertIn('_commit', RESERVED_VARIABLE_NAMES)
 
     def test_a_variable_shadowing_a_run_form_field_is_refused(self):
@@ -150,6 +152,13 @@ class RunFormValidationTestCase(TestCase):
             describe(module)
         self.assertEqual(captured.exception.code, 'reserved_variable_name')
         self.assertEqual(captured.exception.name, '_commit')
+
+    def test_a_variable_shadowing_the_input_hook_is_refused(self):
+        module = build('class Sync(Script):\n    validate_inputs = StringVar()\n')
+        with self.assertRaises(ScriptMetadataError) as captured:
+            describe(module)
+        self.assertEqual(captured.exception.code, 'reserved_variable_name')
+        self.assertEqual(captured.exception.name, 'validate_inputs')
 
     def test_a_variable_shadowing_a_script_property_is_refused(self):
         properties = sorted(

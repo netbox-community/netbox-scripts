@@ -6,7 +6,7 @@ from unittest.mock import patch
 import django_rq
 import netaddr
 from django.contrib.auth import get_user_model
-from django.core.exceptions import ValidationError
+from django.core.exceptions import NON_FIELD_ERRORS, ValidationError
 from django.test import TestCase, override_settings
 from django.utils import timezone
 from rq.job import Job as RQJob
@@ -606,6 +606,23 @@ class RecreateSchedulesTestCase(LegacyJobMixin, TestCase):
         # The operator removed what it named, so re-running would report the same thing forever.
         self.migration.refresh_from_db()
         self.assertTrue(self.migration.step_done(references.SCHEDULES_STEP))
+
+    def test_values_the_script_refuses_are_reported_and_skipped(self):
+        job = self.legacy_schedule(script=self.variable_script, data={'site': self.site}, scheduled=self.future())
+        self.cross_over()
+        error = ValidationError({'site': 'Retire a site with no devices.', NON_FIELD_ERRORS: 'Wait for the audit.'})
+
+        with patch.object(BaseScript, 'validate_inputs', side_effect=error):
+            counts, warnings = self.warnings_added(references.recreate_schedules, self.migration)
+
+        warning = (
+            f'Schedule "Deploy" (Job {job.pk}) has invalid input for {self.plugin_script("Retire")} or selects an '
+            "object its owner cannot view, so it was not recreated: ['site: Retire a site with no devices.', "
+            "'Wait for the audit.']"
+        )
+        self.assertEqual(counts, {'recreated': 0, 'skipped': 1, 'shifted': 0, 'outstanding': 0})
+        self.assertEqual(warnings, [warning])
+        self.assertFalse(self.new_jobs().exists())
 
     def test_a_retired_script_is_reported_rather_than_scheduled(self):
         self.legacy_schedule()

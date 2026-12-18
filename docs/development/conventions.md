@@ -212,6 +212,8 @@ Link to shared explanations instead of maintaining competing copies.
 Breaking API changes require at least one minor release of deprecation warning
 before removal. Discuss incompatible changes first rather than assuming the
 beta label waives that rule.
+APIs introduced as experimental may change or be removed without that
+deprecation period.
 
 When changing NetBox support, update the plugin's version bounds,
 `COMPATIBILITY.md` and CI refs together. Check whether the Python requirement also

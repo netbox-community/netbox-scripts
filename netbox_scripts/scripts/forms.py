@@ -1,9 +1,13 @@
 from django import forms
+from django.core.exceptions import NON_FIELD_ERRORS
+from django.core.files.uploadedfile import UploadedFile
 from django.utils.translation import gettext_lazy as _
 
 from core.choices import JobIntervalChoices, JobNotificationChoices
 from utilities.datetime import local_now
 from utilities.forms.widgets import DateTimePicker, NumberWithOptions
+
+from .variables import ScriptVariable
 
 __all__ = ('ScriptForm',)
 
@@ -49,8 +53,9 @@ class ScriptForm(forms.Form):
     # Removed as a pair, because a recurrence is meaningless without a start time
     SCHEDULING_FIELDS = ('_schedule_at', '_interval')
 
-    def __init__(self, *args, scheduling_enabled=True, notifications_default=None, **kwargs):
+    def __init__(self, *args, script, scheduling_enabled=True, notifications_default=None, **kwargs):
         super().__init__(*args, **kwargs)
+        self.script = script
 
         if notifications_default:
             # Named rather than preselected, because preselecting it submits it as an explicit choice.
@@ -74,9 +79,17 @@ class ScriptForm(forms.Form):
         )
         schedule.help_text = f'{schedule.help_text}{clock_hint}'
 
+    def formatted_errors(self):
+        """Return plain text errors for the command line and migration warnings."""
+        messages = []
+        for field, errors in self.errors.items():
+            message = ', '.join(errors)
+            messages.append(message if field == NON_FIELD_ERRORS else f'{field}: {message}')
+        return messages
+
     def clean(self):
         """
-        Refuse a schedule in the past, and settle the start time a submission can leave open.
+        Validate scheduling settings before passing the cleaned variables to the Script.
 
         A recurrence with no start time is anchored to now. An unsubmitted notification choice
         stays empty, which the run reads as inherit.
@@ -93,5 +106,25 @@ class ScriptForm(forms.Form):
         # not silently discard the recurrence.
         if cleaned.get('_interval') and start is None:
             cleaned['_schedule_at'] = local_now()
+
+        if not self.errors:
+            hook = self.script.validate_inputs
+            # A variable of this name in an older revision, or a plain value, hides the method.
+            if isinstance(hook, ScriptVariable) or not callable(hook):
+                raise forms.ValidationError(
+                    _(
+                        'This Script cannot check its inputs because validate_inputs is not a method. Rename that '
+                        'attribute in its source.'
+                    )
+                )
+            # The base form's own fields are the execution parameters, never part of run()'s data.
+            data = {name: value for name, value in cleaned.items() if name not in ScriptForm.declared_fields}
+            # Keep the original uploads even if the hook removes a key from its copy of the data.
+            positions = [(value, value.tell()) for value in data.values() if isinstance(value, UploadedFile)]
+            hook(data)
+            for upload, position in positions:
+                if upload.closed:
+                    raise forms.ValidationError(_('The Script closed an uploaded file during input validation.'))
+                upload.seek(position)
 
         return cleaned

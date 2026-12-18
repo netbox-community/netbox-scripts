@@ -3,7 +3,7 @@ from contextlib import ExitStack, contextmanager
 from datetime import datetime
 
 from django.contrib import messages
-from django.core.exceptions import ValidationError
+from django.core.exceptions import NON_FIELD_ERRORS, ValidationError
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.http import urlencode
 from django.utils.translation import gettext_lazy as _
@@ -203,6 +203,16 @@ class NetBoxScriptRunView(generic.ObjectView):
         """Enqueue valid inputs or render the bound form's errors."""
         form = self._build_form(script, instance, request.POST, request.FILES)
         if not form.is_valid():
+            # A variable the layout leaves out has no input to show its errors beside, so they become general ones.
+            shown = {name for _label, names in instance.get_fieldsets() for name in names}
+            for name, errors in list(form.errors.items()):
+                if name != NON_FIELD_ERRORS and name not in shown:
+                    for error in errors:
+                        form.add_error(None, _('{field}: {error}').format(field=form[name].label, error=error))
+            # A variable named non_field_errors hides the form's method from NetBox's templates.
+            if 'non_field_errors' in form.fields:
+                for error in form.non_field_errors():
+                    messages.error(request, error)
             return self._render(request, script, form, instance, None)
 
         data = dict(form.cleaned_data)

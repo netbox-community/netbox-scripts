@@ -18,7 +18,7 @@ from netbox_scripts.models import NetBoxScript, ScriptProject
 from netbox_scripts.runtime.exceptions import LocalCacheError, ScriptFileImportError
 from netbox_scripts.scripts import BaseScript
 from netbox_scripts.tests.execution.test_context import MAKES_A_TAG, RAISES, REPORTS_ITS_EVENT, ScriptJobTestMixin
-from netbox_scripts.tests.views.test_run import CHECKS_A_PATH, TAKES_MULTIPLE_VALUES
+from netbox_scripts.tests.views.test_run import CHECKS_A_PATH, CHECKS_A_RANGE, TAKES_MULTIPLE_VALUES
 
 
 class RunCustomScriptCommandTestCase(ScriptJobTestMixin, TestCase):
@@ -205,6 +205,20 @@ class RunCustomScriptCommandTestCase(ScriptJobTestMixin, TestCase):
             self.run_command('deploy.MakeTag', data='[1, 2]')
 
         self.assertIn('JSON object', str(caught.exception))
+
+    def test_values_the_script_refuses_are_listed_in_the_error(self):
+        self.publish({'deploy.py': CHECKS_A_RANGE})
+
+        with self.assertRaises(CommandError) as caught:
+            self.run_command('deploy.CheckRange', data='{"first_vlan": 1, "last_vlan": 0}')
+
+        message = (
+            'The supplied data is not valid:\n'
+            '  last_vlan: The last VLAN must not precede the first.\n'
+            '  VLAN 1 cannot start a range.'
+        )
+        self.assertEqual(str(caught.exception), message)
+        self.assertFalse(self.script().jobs.exists())
 
     def test_an_unknown_user_is_refused_rather_than_swapped(self):
         self.publish({'deploy.py': MAKES_A_TAG})

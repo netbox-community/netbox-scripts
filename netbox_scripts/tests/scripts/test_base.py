@@ -1,6 +1,8 @@
 import logging
 from datetime import timedelta
 
+from django import forms
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
 
 from core.choices import JobNotificationChoices
@@ -9,10 +11,12 @@ from netbox_scripts.scripts import (
     AbortScript,
     BaseScript,
     BooleanVar,
+    FileVar,
     IntegerVar,
     LogLevelChoices,
     Script,
     StringVar,
+    ValidationError,
 )
 from utilities.datetime import local_now
 
@@ -27,6 +31,19 @@ class _Linkable:
 
     def get_absolute_url(self):
         return '/dcim/device-roles/7/'
+
+
+class _HeaderSkippingField(forms.FileField):
+    def clean(self, data, initial=None):
+        upload = super().clean(data, initial)
+        upload.readline()
+        return upload
+
+
+class _HeaderSkippingVar(FileVar):
+    """A file variable whose field reads the upload's header line, so its cleaned upload starts at the first row."""
+
+    form_field = _HeaderSkippingField
 
 
 class AbortScriptTestCase(TestCase):
@@ -308,6 +325,163 @@ class ScriptFormTestCase(TestCase):
 
         form = TestScript().as_form()
         self.assertTrue(form.fields['_commit'].initial)
+
+    def test_the_input_hook_receives_the_cleaned_variables_alone(self):
+        received = []
+
+        class TestScript(Script):
+            label = StringVar()
+            count = IntegerVar()
+
+            def validate_inputs(self, data):
+                received.append(dict(data))
+                data['label'] = 'changed'
+
+        form = TestScript().as_form(data={'label': 'edge', 'count': '3', '_commit': 'on'})
+
+        self.assertTrue(form.is_valid(), form.errors)
+        self.assertEqual(received, [{'label': 'edge', 'count': 3}])
+        self.assertEqual(form.cleaned_data['label'], 'edge')
+
+    def test_the_input_hook_is_skipped_once_a_field_has_failed(self):
+        received = []
+
+        class TestScript(Script):
+            label = StringVar()
+            count = IntegerVar()
+
+            def validate_inputs(self, data):
+                received.append(data)
+
+        form = TestScript().as_form(data={'label': 'edge', 'count': 'many'})
+
+        self.assertFalse(form.is_valid())
+        self.assertIn('count', form.errors)
+        self.assertEqual(received, [])
+
+    def test_invalid_scheduling_skips_input_validation(self):
+        class TestScript(Script):
+            def validate_inputs(self, data):
+                raise AssertionError('The schedule must be checked first.')
+
+        form = TestScript().as_form(data={'_schedule_at': local_now() - timedelta(minutes=1)})
+
+        self.assertFalse(form.is_valid())
+        self.assertIn('_schedule_at', form.errors)
+
+    def test_a_field_error_from_the_input_hook_stays_on_its_field(self):
+        class TestScript(Script):
+            first_vlan = IntegerVar()
+            last_vlan = IntegerVar()
+
+            def validate_inputs(self, data):
+                raise ValidationError({'last_vlan': 'The last VLAN must not precede the first.'})
+
+        form = TestScript().as_form(data={'first_vlan': '20', 'last_vlan': '10'})
+
+        self.assertFalse(form.is_valid())
+        self.assertEqual(form.errors, {'last_vlan': ['The last VLAN must not precede the first.']})
+
+    def test_a_general_error_from_the_input_hook_is_a_non_field_error(self):
+        class TestScript(Script):
+            label = StringVar()
+
+            def validate_inputs(self, data):
+                raise ValidationError('The selected combination is not supported.')
+
+        form = TestScript().as_form(data={'label': 'edge'})
+
+        self.assertFalse(form.is_valid())
+        self.assertEqual(form.errors, {'__all__': ['The selected combination is not supported.']})
+
+    def test_an_upload_the_input_hook_reads_keeps_the_position_its_field_left(self):
+        read = []
+
+        class TestScript(Script):
+            attachment = _HeaderSkippingVar()
+
+            def validate_inputs(self, data):
+                read.append(data['attachment'].read())
+
+        upload = SimpleUploadedFile('devices.csv', b'name\nedge-1\n')
+        form = TestScript().as_form(data={}, files={'attachment': upload})
+
+        self.assertTrue(form.is_valid(), form.errors)
+        self.assertEqual(read, [b'edge-1\n'])
+        self.assertEqual(form.cleaned_data['attachment'].read(), b'edge-1\n')
+
+    def test_an_upload_the_input_hook_takes_out_of_its_data_keeps_its_position(self):
+        class TestScript(Script):
+            attachment = _HeaderSkippingVar()
+
+            def validate_inputs(self, data):
+                data.pop('attachment').read()
+
+        upload = SimpleUploadedFile('devices.csv', b'name\nedge-1\n')
+        form = TestScript().as_form(data={}, files={'attachment': upload})
+
+        self.assertTrue(form.is_valid(), form.errors)
+        self.assertEqual(form.cleaned_data['attachment'].read(), b'edge-1\n')
+
+    def test_an_upload_the_input_hook_closes_refuses_the_submission(self):
+        class TestScript(Script):
+            attachment = FileVar()
+
+            def validate_inputs(self, data):
+                with data['attachment'] as upload:
+                    upload.read()
+
+        upload = SimpleUploadedFile('devices.csv', b'name\nedge-1\n')
+        form = TestScript().as_form(data={}, files={'attachment': upload})
+
+        self.assertFalse(form.is_valid())
+        self.assertEqual(form.errors, {'__all__': ['The Script closed an uploaded file during input validation.']})
+
+    def test_a_variable_hiding_the_input_hook_refuses_the_submission(self):
+        class TestScript(Script):
+            label = StringVar()
+            validate_inputs = StringVar(required=False)
+
+        form = TestScript().as_form(data={'label': 'edge'})
+
+        message = (
+            'This Script cannot check its inputs because validate_inputs is not a method. Rename that '
+            'attribute in its source.'
+        )
+        self.assertFalse(form.is_valid())
+        self.assertEqual(form.errors, {'__all__': [message]})
+
+    def test_a_plain_value_hiding_the_input_hook_refuses_the_submission(self):
+        class TestScript(Script):
+            label = StringVar()
+            validate_inputs = None
+
+        form = TestScript().as_form(data={'label': 'edge'})
+
+        message = (
+            'This Script cannot check its inputs because validate_inputs is not a method. Rename that '
+            'attribute in its source.'
+        )
+        self.assertFalse(form.is_valid())
+        self.assertEqual(form.errors, {'__all__': [message]})
+
+    def test_a_callable_variable_hiding_the_input_hook_refuses_the_submission(self):
+        class CallableVar(StringVar):
+            def __call__(self, data):
+                return None
+
+        class TestScript(Script):
+            label = StringVar()
+            validate_inputs = CallableVar(required=False)
+
+        form = TestScript().as_form(data={'label': 'edge'})
+
+        message = (
+            'This Script cannot check its inputs because validate_inputs is not a method. Rename that '
+            'attribute in its source.'
+        )
+        self.assertFalse(form.is_valid())
+        self.assertEqual(form.errors, {'__all__': [message]})
 
 
 class ScriptSchedulingFormTestCase(TestCase):

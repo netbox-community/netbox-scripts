@@ -1,3 +1,4 @@
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.test import TestCase
 
 import netbox_scripts
@@ -29,6 +30,7 @@ class AuthoringExportsTestCase(TestCase):
                 'ScriptVariable',
                 'StringVar',
                 'TextVar',
+                'ValidationError',
             ),
         )
 
@@ -45,6 +47,11 @@ class AuthoringExportsTestCase(TestCase):
 
         self.assertIs(Script, scripts.Script)
         self.assertIs(StringVar, scripts.StringVar)
+
+    def test_the_validation_error_is_djangos_own(self):
+        from netbox_scripts import ValidationError
+
+        self.assertIs(ValidationError, DjangoValidationError)
 
     def test_dir_includes_the_authoring_api(self):
         listed = dir(netbox_scripts)

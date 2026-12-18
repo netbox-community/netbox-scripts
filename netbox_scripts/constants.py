@@ -81,7 +81,7 @@ MAX_SCRIPT_CLASS_NAME_LENGTH = 79
 MAX_SCRIPT_DISPLAY_NAME_LENGTH = 255
 MAX_SCRIPT_MODULE_PATH_LENGTH = 1000
 
-# Reserve run-form fields and Script properties. This module loads before Django app setup.
+# Reserve run-form fields, Script properties and the input validation hook. This module loads before Django app setup.
 RESERVED_VARIABLE_NAMES = frozenset(
     {
         '_commit',
@@ -100,6 +100,7 @@ RESERVED_VARIABLE_NAMES = frozenset(
         'notifications_default',
         'scheduling_enabled',
         'scheduling_offered',
+        'validate_inputs',
     }
 )
 

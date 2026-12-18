@@ -162,6 +162,9 @@ class BaseScript:
         """Run the script. Authors must override this method."""
         raise NotImplementedError(_('A Script must define a run(self, data, commit) method.'))
 
+    def validate_inputs(self, data):
+        """Experimental hook. Raise ValidationError to reject a combination of Script inputs."""
+
     def get_job_data(self):
         """Bundle the run's log and output for storage on the executing Job."""
         return {
@@ -205,6 +208,7 @@ class BaseScript:
             data,
             files,
             initial=initial,
+            script=self,
             scheduling_enabled=self.scheduling_offered,
             notifications_default=notifications_default or self.notifications_default,
         )

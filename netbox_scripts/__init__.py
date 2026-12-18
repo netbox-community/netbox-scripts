@@ -77,6 +77,7 @@ __all__ = (
     'ScriptVariable',
     'StringVar',
     'TextVar',
+    'ValidationError',
 )
 
 

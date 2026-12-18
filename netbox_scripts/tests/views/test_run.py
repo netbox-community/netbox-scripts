@@ -102,6 +102,62 @@ SELECTS_PREFIXES = (
     b'        pass\n'
 )
 
+# Refuses an inverted range on its last value, and a range starting at VLAN 1 as a whole, in one raise.
+CHECKS_A_RANGE = (
+    b'from django.core.exceptions import NON_FIELD_ERRORS\n\n'
+    b'from netbox_scripts import IntegerVar, Script, ValidationError\n\n\n'
+    b'class CheckRange(Script):\n'
+    b"    first_vlan = IntegerVar(label='First VLAN')\n"
+    b"    last_vlan = IntegerVar(label='Last VLAN')\n\n"
+    b'    def validate_inputs(self, data):\n'
+    b'        errors = {}\n'
+    b"        if data['last_vlan'] < data['first_vlan']:\n"
+    b"            errors['last_vlan'] = 'The last VLAN must not precede the first.'\n"
+    b"        if data['first_vlan'] == 1:\n"
+    b"            errors[NON_FIELD_ERRORS] = 'VLAN 1 cannot start a range.'\n"
+    b'        if errors:\n'
+    b'            raise ValidationError(errors)\n\n'
+    b'    def run(self, data, commit):\n'
+    b"        return str(data['last_vlan'] - data['first_vlan'])\n"
+)
+
+# Lays out one of its two variables, so its refusal of the other has no input to appear beside.
+CHECKS_AN_UNLISTED_VALUE = (
+    b'from netbox_scripts import Script, StringVar, ValidationError\n\n\n'
+    b'class CheckToken(Script):\n'
+    b'    class Meta:\n'
+    b"        fieldsets = (('Request', ('label',)),)\n\n"
+    b"    label = StringVar(label='Label')\n"
+    b"    token = StringVar(label='Token', required=False)\n\n"
+    b'    def validate_inputs(self, data):\n'
+    b"        raise ValidationError({'token': 'Request a token first.'})\n\n"
+    b'    def run(self, data, commit):\n'
+    b'        pass\n'
+)
+
+# Written for the built-in API, so its imports reach the plugin through the compatibility layer.
+REFUSES_THROUGH_LEGACY_IMPORTS = (
+    b'from django.core.exceptions import ValidationError\n\n'
+    b'from extras.scripts import Script, StringVar\n\n\n'
+    b'class LegacyCheck(Script):\n'
+    b"    label = StringVar(label='Label')\n\n"
+    b'    def validate_inputs(self, data):\n'
+    b"        raise ValidationError({'label': 'Choose another label.'})\n\n"
+    b'    def run(self, data, commit):\n'
+    b'        pass\n'
+)
+
+# Names a variable after the form's non_field_errors(), which NetBox's templates then read instead.
+SHADOWS_THE_GENERAL_ERRORS = (
+    b'from netbox_scripts import Script, StringVar, ValidationError\n\n\n'
+    b'class CheckNotes(Script):\n'
+    b"    non_field_errors = StringVar(label='Notes', required=False)\n\n"
+    b'    def validate_inputs(self, data):\n'
+    b"        raise ValidationError('The selected combination is not supported.')\n\n"
+    b'    def run(self, data, commit):\n'
+    b'        pass\n'
+)
+
 
 class RunViewTestMixin(ObjectPermissionTestMixin):
     def grant(self, *actions, model=NetBoxScript, constraints=None):
@@ -539,6 +595,70 @@ class RunViewTestCase(RunViewTestMixin, TestCase):
 
         self.assertHttpStatus(response, 200)
         self.assertIn('name="label"', response.content.decode())
+        self.assertFalse(Job.objects.filter(object_id=self.script.pk).exists())
+
+    def test_a_value_the_script_refuses_is_shown_beside_its_input_and_queues_nothing(self):
+        self.publish(CHECKS_A_RANGE)
+        self.script = NetBoxScript.objects.get(project=self.project, class_name='CheckRange')
+        self.grant('view', 'run')
+
+        response = self.client.post(self.url(), {'first_vlan': '20', 'last_vlan': '10', '_commit': 'on'})
+
+        self.assertHttpStatus(response, 200)
+        form = response.context['form']
+        self.assertEqual(form.errors, {'last_vlan': ['The last VLAN must not precede the first.']})
+        self.assertEqual(form['first_vlan'].value(), '20')
+        self.assertEqual(response.content.decode().count('The last VLAN must not precede the first.'), 1)
+        self.assertFalse(Job.objects.filter(object_id=self.script.pk).exists())
+
+    def test_a_refusal_of_the_values_as_a_whole_appears_once_beside_a_field_error(self):
+        self.publish(CHECKS_A_RANGE)
+        self.script = NetBoxScript.objects.get(project=self.project, class_name='CheckRange')
+        self.grant('view', 'run')
+
+        response = self.client.post(self.url(), {'first_vlan': '1', 'last_vlan': '0', '_commit': 'on'})
+
+        self.assertHttpStatus(response, 200)
+        form = response.context['form']
+        self.assertEqual(form.non_field_errors(), ['VLAN 1 cannot start a range.'])
+        self.assertEqual(form.errors['last_vlan'], ['The last VLAN must not precede the first.'])
+        content = response.content.decode()
+        self.assertEqual(content.count('VLAN 1 cannot start a range.'), 1)
+        self.assertEqual(content.count('The last VLAN must not precede the first.'), 1)
+        self.assertFalse(Job.objects.filter(object_id=self.script.pk).exists())
+
+    def test_a_refusal_of_a_variable_the_layout_leaves_out_appears_as_a_general_error(self):
+        self.publish(CHECKS_AN_UNLISTED_VALUE)
+        self.script = NetBoxScript.objects.get(project=self.project, class_name='CheckToken')
+        self.grant('view', 'run')
+
+        response = self.client.post(self.url(), {'label': 'edge', '_commit': 'on'})
+
+        self.assertHttpStatus(response, 200)
+        self.assertEqual(response.context['form'].non_field_errors(), ['Token: Request a token first.'])
+        self.assertEqual(response.content.decode().count('Request a token first.'), 1)
+        self.assertFalse(Job.objects.filter(object_id=self.script.pk).exists())
+
+    def test_a_script_on_legacy_imports_refuses_through_the_hook_too(self):
+        self.publish(REFUSES_THROUGH_LEGACY_IMPORTS)
+        self.script = NetBoxScript.objects.get(project=self.project, class_name='LegacyCheck')
+        self.grant('view', 'run')
+
+        response = self.client.post(self.url(), {'label': 'edge', '_commit': 'on'})
+
+        self.assertHttpStatus(response, 200)
+        self.assertEqual(response.context['form'].errors, {'label': ['Choose another label.']})
+        self.assertFalse(Job.objects.filter(object_id=self.script.pk).exists())
+
+    def test_a_general_error_stays_visible_beside_a_variable_named_non_field_errors(self):
+        self.publish(SHADOWS_THE_GENERAL_ERRORS)
+        self.script = NetBoxScript.objects.get(project=self.project, class_name='CheckNotes')
+        self.grant('view', 'run')
+
+        response = self.client.post(self.url(), {'_commit': 'on'})
+
+        self.assertHttpStatus(response, 200)
+        self.assertEqual(response.content.decode().count('The selected combination is not supported.'), 1)
         self.assertFalse(Job.objects.filter(object_id=self.script.pk).exists())
 
     def test_a_malformed_recorded_timeout_re_renders_with_the_reason_and_queues_nothing(self):

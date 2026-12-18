@@ -97,7 +97,8 @@ def enter_cutover(run, *, accept_concurrent_workers=False):
                 'at a time. Reduce to one for the cutover, or enter it again accepting the risk.'
             ).format(count=len(competing), names=', '.join(competing))
         )
-    if blocked := unservable_projects(run):
+    project_map, blocked = _check_projects(run)
+    if blocked:
         raise CutoverRefused(
             _(
                 '{count} Script Project(s) could serve nothing after the cutover: {detail}. '
@@ -112,7 +113,7 @@ def enter_cutover(run, *, accept_concurrent_workers=False):
     if len(competing) > 1:
         # A flag would not say which workers the risk was accepted against.
         run.record_journal(concurrent_workers_accepted=competing)
-    _capture(run)
+    _capture(run, project_map)
     # After the capture and before the closures. Before the capture too, a crash here would leave
     # a run that unservable_projects() can still refuse and staging will not take back.
     if run.state == MigrationStateChoices.STAGING:
@@ -144,10 +145,15 @@ def unservable_projects(run):
     staging uses for every module mapped to it. Checks revision state rather than stored content, and
     returns empty once the fence has captured.
     """
+    return _check_projects(run)[1]
+
+
+def _check_projects(run):
+    """Return the migration map and the Projects blocking cutover."""
     # The capture commits the map before anything closes, so a run holding one is already past
     # the point where refusing could do anything but strand it.
-    if mapping.recorded(run) is not None:
-        return []
+    if (recorded := mapping.recorded(run)) is not None:
+        return recorded, []
     modules = legacy_source.legacy_modules()
     project_map = mapping.build_map(modules, resolve_existing=True)
     keys = mapping.project_keys(project_map)
@@ -168,7 +174,9 @@ def unservable_projects(run):
         if project is None:
             blocked.append({'project_key': key, 'reason': str(_('has not been staged'))})
             continue
-        if any(not plan.matches_project(proposal, project, records) for proposal in proposals[key]):
+        if project_map['storage_keys'].get(key) != str(project.storage_key) or any(
+            not plan.matches_project(proposal, project, records) for proposal in proposals[key]
+        ):
             blocked.append(
                 {'project_key': key, 'reason': str(_('has not been staged, because another Project holds its key'))}
             )
@@ -183,7 +191,7 @@ def unservable_projects(run):
             continue
         if not any(revision.status == RevisionStatusChoices.VALID for revision in revisions):
             blocked.append({'project_key': key, 'reason': _reason_for(revisions[0])})
-    return blocked
+    return project_map, blocked
 
 
 def mapped_projects_present(run):
@@ -308,7 +316,7 @@ def _outcome(project, revision_pk, outcome):
     return {'project_key': project.key, 'revision_pk': revision_pk, 'outcome': outcome}
 
 
-def _capture(run):
+def _capture(run, project_map):
     """Journal every reference the later steps replay, extending the schedules and skipping the rest."""
     # Skipped rather than refreshed: a second capture would read the closed state back as the original.
     journal = run.journal
@@ -318,7 +326,7 @@ def _capture(run):
     if 'event_rules' not in journal:
         entries['event_rules'] = _capture_event_rules()
     if 'mapping' not in journal:
-        entries['mapping'] = mapping.build_map()
+        entries['mapping'] = project_map
     seen = [entry['job_pk'] for entry in journal.get('schedules', [])]
     # Extended rather than skipped: a second capture adds only the waiting jobs it has not recorded,
     # a recurring run's successor among them.

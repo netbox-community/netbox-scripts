@@ -186,35 +186,51 @@ class NetBoxScriptRunView(generic.ObjectView):
 
     def get(self, request, **kwargs):
         """Render the run form while its revision namespace remains loaded."""
-        script = self.get_object(**kwargs)
-        with self._load(script) as (instance, reason):
-            form = self._build_form(script, instance, initial=normalize_querydict(request.GET)) if instance else None
-            return self._render(request, script, form, instance, reason)
+        return self._run(request, self.get_object(**kwargs), initial=normalize_querydict(request.GET))
 
     def post(self, request, **kwargs):
         """Validate submitted inputs while their revision namespace remains loaded."""
-        script = self.get_object(**kwargs)
-        with self._load(script) as (instance, reason):
-            if instance is None:
+        return self._run(request, self.get_object(**kwargs), request.POST, request.FILES)
+
+    def _run(self, request, script, *args, **kwargs):
+        with self._load(script) as (script_class, reason):
+            if script_class is None:
                 return self._render(request, script, None, None, reason)
-            return self._submit(request, script, instance)
+            scheduling_permitted = request.user.has_perm(get_permission_for_model(NetBoxScript, 'schedule'), script)
+            try:
+                instance = script_class()
+                instance.scheduling_permitted = scheduling_permitted
+                form = self._build_form(script, instance, *args, **kwargs)
+                if request.method != 'POST':
+                    return self._render(request, script, form, instance, None)
+                if not form.is_valid():
+                    self._show_errors(request, instance, form)
+                    return self._render(request, script, form, instance, None)
+                input_summary = summarize_inputs(instance, form)
+            except Exception:
+                logger.exception('Could not prepare or validate the run form for Script %s.', script.pk)
+                reason = _(
+                    "An unexpected error occurred while preparing or validating the Script's run form. Check the "
+                    'server logs for details.'
+                )
+                return self._render(request, script, None, None, reason)
+            return self._enqueue(request, script, instance, form, input_summary)
 
-    def _submit(self, request, script, instance):
-        """Enqueue valid inputs or render the bound form's errors."""
-        form = self._build_form(script, instance, request.POST, request.FILES)
-        if not form.is_valid():
-            # A variable the layout leaves out has no input to show its errors beside, so they become general ones.
-            shown = {name for _label, names in instance.get_fieldsets() for name in names}
-            for name, errors in list(form.errors.items()):
-                if name != NON_FIELD_ERRORS and name not in shown:
-                    for error in errors:
-                        form.add_error(None, _('{field}: {error}').format(field=form[name].label, error=error))
-            # A variable named non_field_errors hides the form's method from NetBox's templates.
-            if 'non_field_errors' in form.fields:
-                for error in form.non_field_errors():
-                    messages.error(request, error)
-            return self._render(request, script, form, instance, None)
+    def _show_errors(self, request, instance, form):
+        """Surface errors the run page would not otherwise show."""
+        # A variable the layout leaves out has no input to show its errors beside, so they become general ones.
+        shown = {name for _label, names in instance.get_fieldsets() for name in names}
+        for name, errors in list(form.errors.items()):
+            if name != NON_FIELD_ERRORS and name not in shown:
+                for error in errors:
+                    form.add_error(None, _('{field}: {error}').format(field=form[name].label, error=error))
+        # A variable named non_field_errors hides the form's method from NetBox's templates.
+        if 'non_field_errors' in form.fields:
+            for error in form.non_field_errors():
+                messages.error(request, error)
 
+    def _enqueue(self, request, script, instance, form, input_summary):
+        """Enqueue a validated run while its revision namespace remains loaded."""
         data = dict(form.cleaned_data)
         # Popped, so the execution parameters never reach the script as variable values.
         commit = data.pop('_commit', True)
@@ -229,7 +245,7 @@ class NetBoxScriptRunView(generic.ObjectView):
                 schedule_at=schedule_at,
                 interval=interval,
                 notifications=notifications,
-                input_summary=summarize_inputs(instance, form),
+                input_summary=input_summary,
                 # The worker is another process, so the request has to be picklable and
                 # stripped of anything sensitive before it travels.
                 request=copy_safe_request(request),
@@ -245,7 +261,7 @@ class NetBoxScriptRunView(generic.ObjectView):
 
     @contextmanager
     def _load(self, script):
-        """Yield the script instance or a load refusal while holding its import context."""
+        """Yield the script class or a load refusal while holding its import context."""
         if not script.is_executable:
             yield None, _('This Script cannot be run. {reason}').format(reason=script.run_refusal_reason)
             return
@@ -261,11 +277,7 @@ class NetBoxScriptRunView(generic.ObjectView):
                     _('The Script could not be loaded from its source: {error}').format(error=replacement or error),
                 )
                 return
-            instance = script_class()
-            instance.scheduling_permitted = self.request.user.has_perm(
-                get_permission_for_model(NetBoxScript, 'schedule'), script
-            )
-            yield instance, None
+            yield script_class, None
 
     def _render(self, request, script, form, instance, reason):
         return render(

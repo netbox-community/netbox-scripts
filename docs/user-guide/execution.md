@@ -334,8 +334,10 @@ The command also accepts `--notifications`, which has no built-in equivalent.
 **The command exits non-zero unless the Job completes.** A Script that raises
 therefore fails a CI step rather than returning success. Calling `log_failure()`
 and returning normally still completes the Job. Raise `AbortScript` when the run
-should fail. Failures before Script execution are read from the Job log and
-written to standard error.
+should fail. A refusal before the Job is created, such as invalid `--data` or a
+run form that cannot be prepared or validated, is written to standard error and
+leaves no Job. A failure after the Job is created but before the Script runs is
+read from the Job log and written to standard error.
 
 **`job_timeout` is not enforced by this command.** It runs without an RQ worker,
 so a runaway Script must be stopped separately. The Job row is committed before

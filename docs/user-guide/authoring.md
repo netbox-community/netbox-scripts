@@ -341,6 +341,9 @@ error appears in a toast with the variable's label. The REST API returns HTTP
 400 and groups general errors under `__all__`. The `runcustomscript` command
 prints general errors without a field name.
 
+If preparing or validating the form raises an unexpected exception, NetBox
+logs the exception and shows a generic message. No Job is created.
+
 The hook runs after the form passes its other checks. It receives the cleaned
 Script variables, excluding execution settings. Return normally to accept the
 submission. Scripts that omit the hook need no additional validation code.

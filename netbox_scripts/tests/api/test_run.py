@@ -4,6 +4,7 @@ import uuid
 from datetime import timedelta
 from unittest.mock import patch
 
+from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import override_settings
 from django.urls import reverse
@@ -819,23 +820,70 @@ class RunAPITestCase(RunViewTestMixin, PluginAPIViewTestCase, APITestCase):
         self.assertEqual(response.data, {'detail': 'The Script could not be loaded from its source.'})
         self.assertIs(logged.records[0].exc_info[1].__cause__, leaky)
 
-    def test_an_error_raised_by_a_custom_field_escapes_unchanged(self):
+    def test_a_custom_field_failure_is_logged_and_queues_nothing(self):
         script = self.publish_elsewhere(CHECKS_A_PATH)
         self.grant('view', 'run')
 
-        with self.assertRaises(FileNotFoundError) as caught:
-            self.post_run({'data': {'path': '/does/not/exist'}}, script=script)
+        with self.assertLogs('netbox.plugins.netbox_scripts.api', 'ERROR') as logged:
+            response = self.post_run({'data': {'path': '/does/not/exist'}}, script=script)
 
-        self.assertEqual(caught.exception.filename, '/does/not/exist')
+        self.assertHttpStatus(response, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(
+            response.data,
+            {
+                'detail': (
+                    "An unexpected error occurred while preparing or validating the Script's run form. Check the "
+                    'server logs for details.'
+                )
+            },
+        )
+        self.assertEqual(logged.records[0].exc_info[1].filename, '/does/not/exist')
+        self.assertFalse(script.jobs.exists())
 
-    def test_an_error_raised_by_the_script_constructor_escapes_unchanged(self):
+    def test_a_constructor_failure_is_logged_and_queues_nothing(self):
         self.grant('view', 'run')
         error = FileNotFoundError(2, 'No such file or directory', 'settings.yaml')
 
-        with patch.object(BaseScript, '__init__', side_effect=error), self.assertRaises(FileNotFoundError) as caught:
-            self.post_run({'data': {'label': 'never-runs'}})
+        with (
+            patch.object(BaseScript, '__init__', side_effect=error),
+            self.assertLogs('netbox.plugins.netbox_scripts.api', 'ERROR') as logged,
+        ):
+            response = self.post_run({'data': {'label': 'never-runs'}})
 
-        self.assertIs(caught.exception, error)
+        self.assertHttpStatus(response, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(
+            response.data,
+            {
+                'detail': (
+                    "An unexpected error occurred while preparing or validating the Script's run form. Check the "
+                    'server logs for details.'
+                )
+            },
+        )
+        self.assertIs(logged.records[0].exc_info[1], error)
+        self.assertFalse(self.script.jobs.exists())
+
+    def test_a_validation_message_that_cannot_be_formatted_returns_a_safe_error(self):
+        self.grant('view', 'run')
+        error = ValidationError('Host %(host)s does not resolve.', params={'name': 'edge-1'})
+        with (
+            patch.object(BaseScript, 'validate_inputs', side_effect=error),
+            self.assertLogs('netbox.plugins.netbox_scripts.api', 'ERROR') as logged,
+        ):
+            response = self.post_run({'data': {'label': 'example'}})
+
+        self.assertHttpStatus(response, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(
+            response.data,
+            {
+                'detail': (
+                    "An unexpected error occurred while preparing or validating the Script's run form. Check the "
+                    'server logs for details.'
+                )
+            },
+        )
+        self.assertIsInstance(logged.records[0].exc_info[1], KeyError)
+        self.assertFalse(self.script.jobs.exists())
 
     def test_the_worker_check_and_enqueue_use_the_scripts_queue(self):
         self.grant('view', 'run')

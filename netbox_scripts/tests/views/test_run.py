@@ -4,6 +4,7 @@ from datetime import timedelta
 from pathlib import Path
 from unittest.mock import patch
 
+from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.http import QueryDict
 from django.test import override_settings
@@ -81,6 +82,16 @@ CHECKS_A_PATH = (
     b"    path = ExistingFileVar(label='Path')\n\n"
     b'    def run(self, data, commit):\n'
     b"        self.log_success(data['path'])\n"
+)
+
+FAILS_TO_COMPUTE_A_DEFAULT = (
+    b'from netbox_scripts.scripts import Script, StringVar\n\n\n'
+    b'def current_site():\n'
+    b"    raise ConnectionError('Inventory unreachable.')\n\n\n"
+    b'class ReportSite(Script):\n'
+    b"    site = StringVar(label='Site', default=current_site)\n\n"
+    b'    def run(self, data, commit):\n'
+    b"        return data['site']\n"
 )
 
 SELECTS_A_PREFIX = (
@@ -494,25 +505,106 @@ class RunViewTestCase(RunViewTestMixin, TestCase):
             self.assertHttpStatus(response, 200)
             self.assertEqual(response.context['reason'], f'The Script could not be loaded from its source: {reason}')
 
-    def test_an_error_raised_by_a_custom_field_escapes_unchanged(self):
+    def test_a_custom_field_failure_is_logged_and_queues_nothing(self):
         self.publish(CHECKS_A_PATH)
         self.script = NetBoxScript.objects.get(project=self.project, class_name='CheckFile')
         self.grant('view', 'run')
 
-        with self.assertRaises(FileNotFoundError) as caught:
-            self.client.post(self.url(), {'path': '/does/not/exist', '_commit': 'on'})
+        with self.assertLogs('netbox.plugins.netbox_scripts.views', 'ERROR') as logged:
+            response = self.client.post(self.url(), {'path': '/does/not/exist', '_commit': 'on'})
 
-        self.assertEqual(caught.exception.filename, '/does/not/exist')
+        self.assertContains(
+            response,
+            escape(
+                "An unexpected error occurred while preparing or validating the Script's run form. Check the "
+                'server logs for details.'
+            ),
+        )
+        self.assertIsNone(response.context['form'])
+        self.assertNotContains(response, '/does/not/exist')
+        self.assertEqual(logged.records[0].exc_info[1].filename, '/does/not/exist')
+        self.assertFalse(self.script.jobs.exists())
 
-    def test_an_error_raised_by_the_script_constructor_escapes_unchanged(self):
+    def test_a_constructor_failure_is_logged_and_hides_the_form(self):
         self.grant('view', 'run')
         error = FileNotFoundError(2, 'No such file or directory', 'settings.yaml')
 
         # Validation constructs the class too, so the failure is injected after publishing.
-        with patch.object(BaseScript, '__init__', side_effect=error), self.assertRaises(FileNotFoundError) as caught:
-            self.client.get(self.url())
+        with (
+            patch.object(BaseScript, '__init__', side_effect=error),
+            self.assertLogs('netbox.plugins.netbox_scripts.views', 'ERROR') as logged,
+        ):
+            response = self.client.get(self.url())
 
-        self.assertIs(caught.exception, error)
+        self.assertContains(
+            response,
+            escape(
+                "An unexpected error occurred while preparing or validating the Script's run form. Check the "
+                'server logs for details.'
+            ),
+        )
+        self.assertIsNone(response.context['form'])
+        self.assertNotContains(response, 'settings.yaml')
+        self.assertIs(logged.records[0].exc_info[1], error)
+
+    def test_an_unexpected_input_hook_failure_hides_the_form_and_queues_nothing(self):
+        self.grant('view', 'run')
+        error = RuntimeError('Lookup failed.')
+        with (
+            patch.object(BaseScript, 'validate_inputs', side_effect=error),
+            self.assertLogs('netbox.plugins.netbox_scripts.views', 'ERROR') as logged,
+        ):
+            response = self.client.post(self.url(), {'label': 'example'})
+
+        self.assertContains(
+            response,
+            escape(
+                "An unexpected error occurred while preparing or validating the Script's run form. Check the "
+                'server logs for details.'
+            ),
+        )
+        self.assertIsNone(response.context['form'])
+        self.assertNotContains(response, 'Lookup failed.')
+        self.assertIs(logged.records[0].exc_info[1], error)
+        self.assertFalse(self.script.jobs.exists())
+
+    def test_a_validation_message_that_cannot_be_formatted_returns_a_safe_error(self):
+        self.grant('view', 'run')
+        error = ValidationError('Host %(host)s does not resolve.', params={'name': 'edge-1'})
+        with (
+            patch.object(BaseScript, 'validate_inputs', side_effect=error),
+            self.assertLogs('netbox.plugins.netbox_scripts.views', 'ERROR') as logged,
+        ):
+            response = self.client.post(self.url(), {'label': 'example'})
+
+        self.assertContains(
+            response,
+            escape(
+                "An unexpected error occurred while preparing or validating the Script's run form. Check the "
+                'server logs for details.'
+            ),
+        )
+        self.assertNotContains(response, 'does not resolve')
+        self.assertIsInstance(logged.records[0].exc_info[1], KeyError)
+        self.assertFalse(self.script.jobs.exists())
+
+    def test_a_default_that_fails_while_the_form_renders_returns_a_safe_error(self):
+        self.publish(FAILS_TO_COMPUTE_A_DEFAULT)
+        self.script = NetBoxScript.objects.get(project=self.project, class_name='ReportSite')
+        self.grant('view', 'run')
+
+        with self.assertLogs('netbox.plugins.netbox_scripts.views', 'ERROR') as logged:
+            response = self.client.get(self.url())
+
+        self.assertContains(
+            response,
+            escape(
+                "An unexpected error occurred while preparing or validating the Script's run form. Check the "
+                'server logs for details.'
+            ),
+        )
+        self.assertNotContains(response, 'Inventory unreachable.')
+        self.assertEqual(str(logged.records[0].exc_info[1]), 'Inventory unreachable.')
 
     @override_settings(FILE_UPLOAD_MAX_MEMORY_SIZE=0)
     def test_a_disk_backed_upload_is_refused_on_the_browser_path_too(self):

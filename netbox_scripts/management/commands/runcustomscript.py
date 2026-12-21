@@ -1,6 +1,7 @@
 """The shell route to one run, for a self-hosted operator who has a shell."""
 
 import json
+import logging
 from contextlib import ExitStack
 
 from django.contrib.auth import get_user_model
@@ -21,6 +22,10 @@ from ...execution.inputs import summarize_inputs
 from ...jobs import NetBoxScriptJob
 from ...models import NetBoxScript
 from ...scripts.logging import LogLevelChoices
+
+logger = logging.getLogger('netbox.plugins.netbox_scripts.execution.runcustomscript')
+# Keep Python's fallback handler from printing the traceback to stderr.
+logger.addHandler(logging.NullHandler())
 
 EXECUTION_PARAMETERS = ('_commit', '_schedule_at', '_interval', '_notifications')
 LISTED_CANDIDATES = 5
@@ -76,7 +81,7 @@ class Command(BaseCommand):
                 raise CommandError(
                     _('The Script could not be loaded from its source: {error}').format(error=error)
                 ) from error
-            values, input_summary = self.inputs(script_class(), options['data'])
+            values, input_summary = self.inputs(script, script_class, options['data'])
 
         user = self.user(options['user'])
         # In this process rather than a worker, so the caller waits and reads the exit status.
@@ -136,7 +141,7 @@ class Command(BaseCommand):
         names = ', '.join(f'{item.project.key}:{item.full_name}' for item in listed)
         return names, len(found) > LISTED_CANDIDATES
 
-    def inputs(self, instance, raw):
+    def inputs(self, script, script_class, raw):
         """Return the variable values a run receives and their summary, validated by the script class's own form."""
         data = {}
         if raw:
@@ -146,14 +151,24 @@ class Command(BaseCommand):
                 raise CommandError(_('--data is not valid JSON: {error}').format(error=error)) from error
             if not isinstance(data, dict):
                 raise CommandError(_('--data must be a JSON object of variable values.'))
-        form = instance.as_form(data)
-        if not form.is_valid():
+        try:
+            instance = script_class()
+            form = instance.as_form(data)
+            if form.is_valid():
+                values = dict(form.cleaned_data)
+                for name in EXECUTION_PARAMETERS:
+                    values.pop(name, None)
+                return values, summarize_inputs(instance, form)
             problems = '\n'.join(f'  {message}' for message in form.formatted_errors())
-            raise CommandError(_('The supplied data is not valid:\n{problems}').format(problems=problems))
-        values = dict(form.cleaned_data)
-        for name in EXECUTION_PARAMETERS:
-            values.pop(name, None)
-        return values, summarize_inputs(instance, form)
+        except Exception as error:
+            logger.exception('Could not prepare or validate the run form for Script %s.', script.pk)
+            raise CommandError(
+                _(
+                    "An unexpected error occurred while preparing or validating the Script's run form. "
+                    'Use --traceback for details.'
+                )
+            ) from error
+        raise CommandError(_('The supplied data is not valid:\n{problems}').format(problems=problems))
 
     def user(self, username):
         """Return the user a run is recorded against, refusing a name that does not exist."""

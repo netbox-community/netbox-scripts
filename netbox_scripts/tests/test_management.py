@@ -1,8 +1,10 @@
 import io
+import logging
 import uuid
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.test import TestCase
@@ -363,22 +365,83 @@ class RunCustomScriptCommandTestCase(ScriptJobTestMixin, TestCase):
         self.assertNotIn(key, str(caught.exception))
         self.assertNotIn(revision.digest, str(caught.exception))
 
-    def test_an_error_raised_by_a_custom_field_escapes_unchanged(self):
+    def test_a_custom_field_failure_is_logged_and_creates_no_job(self):
         self.publish({'deploy.py': CHECKS_A_PATH})
 
-        with self.assertRaises(FileNotFoundError) as caught:
+        with (
+            self.assertLogs('netbox.plugins.netbox_scripts.execution', 'ERROR') as logged,
+            self.assertRaises(CommandError) as caught,
+        ):
             self.run_command('deploy.CheckFile', data='{"path": "/does/not/exist"}')
 
-        self.assertEqual(caught.exception.filename, '/does/not/exist')
+        self.assertEqual(
+            str(caught.exception),
+            "An unexpected error occurred while preparing or validating the Script's run form. "
+            'Use --traceback for details.',
+        )
+        self.assertEqual(logged.records[0].exc_info[1].filename, '/does/not/exist')
+        self.assertFalse(self.script().jobs.exists())
 
-    def test_an_error_raised_by_the_script_constructor_escapes_unchanged(self):
+    def test_a_constructor_failure_is_logged_and_creates_no_job(self):
         self.publish({'deploy.py': MAKES_A_TAG})
         error = FileNotFoundError(2, 'No such file or directory', 'settings.yaml')
 
-        with patch.object(BaseScript, '__init__', side_effect=error), self.assertRaises(FileNotFoundError) as caught:
+        with (
+            patch.object(BaseScript, '__init__', side_effect=error),
+            self.assertLogs('netbox.plugins.netbox_scripts.execution', 'ERROR') as logged,
+            self.assertRaises(CommandError) as caught,
+        ):
             self.run_command('deploy.MakeTag')
 
-        self.assertIs(caught.exception, error)
+        self.assertEqual(
+            str(caught.exception),
+            "An unexpected error occurred while preparing or validating the Script's run form. "
+            'Use --traceback for details.',
+        )
+        self.assertIs(logged.records[0].exc_info[1], error)
+        self.assertFalse(self.script().jobs.exists())
+
+    def test_a_validation_message_that_cannot_be_formatted_returns_a_safe_error(self):
+        self.publish({'deploy.py': MAKES_A_TAG})
+        error = ValidationError('Host %(host)s does not resolve.', params={'name': 'edge-1'})
+
+        with (
+            patch.object(BaseScript, 'validate_inputs', side_effect=error),
+            self.assertLogs('netbox.plugins.netbox_scripts.execution', 'ERROR') as logged,
+            self.assertRaises(CommandError) as caught,
+        ):
+            self.run_command('deploy.MakeTag')
+
+        self.assertEqual(
+            str(caught.exception),
+            "An unexpected error occurred while preparing or validating the Script's run form. "
+            'Use --traceback for details.',
+        )
+        self.assertIsInstance(logged.records[0].exc_info[1], KeyError)
+        self.assertFalse(self.script().jobs.exists())
+
+    def test_a_form_failure_prints_no_traceback_without_configured_logging(self):
+        self.publish({'deploy.py': CHECKS_A_PATH})
+
+        # Remove the test configuration's root handler to reproduce NetBox's default logging.
+        with (
+            patch.object(logging.root, 'handlers', []),
+            patch('sys.stderr', new_callable=io.StringIO) as stderr,
+            self.assertRaises(CommandError),
+        ):
+            self.run_command('deploy.CheckFile', data='{"path": "/does/not/exist"}')
+
+        self.assertNotIn('Traceback', stderr.getvalue())
+        self.assertNotIn('/does/not/exist', stderr.getvalue())
+
+    def test_a_form_failure_keeps_its_original_for_the_traceback_option(self):
+        self.publish({'deploy.py': MAKES_A_TAG})
+        error = FileNotFoundError(2, 'No such file or directory', 'settings.yaml')
+
+        with patch.object(BaseScript, '__init__', side_effect=error), self.assertRaises(CommandError) as caught:
+            self.run_command('deploy.MakeTag')
+
+        self.assertIs(caught.exception.__cause__, error)
 
     def test_a_retired_script_is_refused_before_its_source_is_loaded(self):
         self.publish({'deploy.py': MAKES_A_TAG})

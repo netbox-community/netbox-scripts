@@ -14,6 +14,17 @@ permissions. Treat write access to source storage accordingly. See the
 **Keep imports, constructors and form-building code free of side effects.**
 All three can run during a web request, before the Script is executed.
 
+If constructing a Script or preparing, rendering or validating its run form
+raises an unexpected exception, the run page, the REST API and
+`runcustomscript` report a fixed message and create no Job. The original is
+logged with its traceback under `netbox.plugins.netbox_scripts.views` for the
+run page and `netbox.plugins.netbox_scripts.api` for the REST API.
+`runcustomscript` logs it under
+`netbox.plugins.netbox_scripts.execution.runcustomscript` only to handlers
+configured in `LOGGING`, and prints it when run with `--traceback`. That
+traceback can reveal sensitive information, such as server paths, storage
+identities and submitted values.
+
 ## The private namespace
 
 Each Project and revision has a private Python namespace:

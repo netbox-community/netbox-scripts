@@ -514,13 +514,13 @@ class NetBoxScriptViewSet(NetBoxModelViewSet):
             except LOAD_FAILURES as error:
                 logger.exception('Could not load Script %s from its source.', script.pk)
                 raise APIValidationError({'detail': _('The Script could not be loaded from its source.')}) from error
-            return self._enqueue_run(request, script, script_class(), queue_name=queue_name)
+            return self._enqueue_run(request, script, script_class, queue_name=queue_name)
 
-    def _enqueue_run(self, request, script, instance, *, queue_name):
+    def _enqueue_run(self, request, script, script_class, *, queue_name):
         """Validate inputs and enqueue while the script's revision namespace is loaded."""
         # In request.data an upload wins over a same-named text part, and a FileVar may share a parameter's name.
         input_data = request.POST if request.FILES else request.data
-        input_serializer = NetBoxScriptRunInputSerializer(data=input_data, context={'script_class': type(instance)})
+        input_serializer = NetBoxScriptRunInputSerializer(data=input_data, context={'script_class': script_class})
         input_serializer.is_valid(raise_exception=True)
         parameters = input_serializer.validated_data
         # REST has no form to omit the fields from, so the value is refused instead. Read after
@@ -531,16 +531,34 @@ class NetBoxScriptViewSet(NetBoxModelViewSet):
             raise PermissionDenied(_('Scheduling a Script requires the schedule permission.'))
 
         # The class's own form validates the declared variables, accepting only objects the user can view.
-        form = instance.as_form(
-            parameters['data'],
-            # A FileVar's value cannot travel in the JSON envelope, so it arrives as its own part.
-            files=request.FILES,
-            commit_default=script.commit_default,
-            notifications_default=script.notifications_default,
-        )
-        restrict_form_fields(form, request.user)
-        if not form.is_valid():
-            raise APIValidationError(form.errors)
+        try:
+            instance = script_class()
+            form = instance.as_form(
+                parameters['data'],
+                # A FileVar's value cannot travel in the JSON envelope, so it arrives as its own part.
+                files=request.FILES,
+                commit_default=script.commit_default,
+                notifications_default=script.notifications_default,
+            )
+            restrict_form_fields(form, request.user)
+            errors = None
+            if form.is_valid():
+                input_summary = summarize_inputs(instance, form)
+            else:
+                # Resolving a Script's validation messages can itself fail.
+                errors = APIValidationError(form.errors)
+        except Exception:
+            logger.exception('Could not prepare or validate the run form for Script %s.', script.pk)
+            raise APIValidationError(
+                {
+                    'detail': _(
+                        "An unexpected error occurred while preparing or validating the Script's run form. Check the "
+                        'server logs for details.'
+                    )
+                }
+            ) from None
+        if errors is not None:
+            raise errors
         values = dict(form.cleaned_data)
         # Discarded, so the execution parameters never reach the script as variable values.
         for name in ('_commit', '_schedule_at', '_interval', '_notifications'):
@@ -555,7 +573,7 @@ class NetBoxScriptViewSet(NetBoxModelViewSet):
                 schedule_at=parameters.get('schedule_at'),
                 interval=parameters.get('interval'),
                 notifications=parameters.get('notifications'),
-                input_summary=summarize_inputs(instance, form),
+                input_summary=input_summary,
                 # The worker is another process, so the request has to be picklable and sanitized.
                 request=copy_safe_request(request),
                 user=request.user,

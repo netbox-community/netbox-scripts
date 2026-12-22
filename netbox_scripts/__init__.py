@@ -1,6 +1,6 @@
 __author__ = 'NetBox Labs'
 __email__ = 'support@netboxlabs.com'
-__version__ = '0.3.0'
+__version__ = '0.4.0'
 
 
 from netbox.plugins import PluginConfig

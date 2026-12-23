@@ -1286,8 +1286,8 @@ class RecreateSchedulesTestCase(LegacyJobMixin, TestCase):
         Job.objects.filter(pk=predecessor.pk).update(
             status=JobStatusChoices.STATUS_COMPLETED, started=timezone.now(), completed=timezone.now()
         )
-        # Its row is saved and its task not yet queued while the publish is held.
-        with self.captureOnCommitCallbacks() as publish:
+        # Keep the successor's task unpublished during the first cutover attempt.
+        with self.captureOnCommitCallbacks(execute=True):
             successor = Job.enqueue(
                 ScriptJob.handle,
                 instance=self.variable_script,
@@ -1298,12 +1298,10 @@ class RecreateSchedulesTestCase(LegacyJobMixin, TestCase):
                 commit=False,
             )
 
-        cutover.enter_cutover(self.migration)
-        self.migration.refresh_from_db()
-        self.assertFalse(self.migration.step_done(cutover.STEP))
+            cutover.enter_cutover(self.migration)
+            self.migration.refresh_from_db()
+            self.assertFalse(self.migration.step_done(cutover.STEP))
 
-        for callback in publish:
-            callback()
         cutover.enter_cutover(self.migration)
         self.migration.refresh_from_db()
         cutover.activate_staged(self.migration)

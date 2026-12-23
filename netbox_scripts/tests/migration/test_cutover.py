@@ -380,9 +380,9 @@ class CutoverTestCase(RQQueueTestMixin, TestCase):
         self.assertTrue(any('upload' in warning for warning in self.migration.warnings))
 
     def test_a_job_saved_before_its_task_is_queued_holds_the_step_until_its_task_is_read(self):
-        # Holding the publish leaves the gap between Job.enqueue()'s save and its queued task.
         due = timezone.now() + timedelta(hours=1)
-        with self.captureOnCommitCallbacks() as publish:
+        # Keep the task unpublished until both cutover attempts have completed.
+        with self.captureOnCommitCallbacks(execute=True):
             job = Job.enqueue(
                 ScriptJob.handle,
                 instance=self.script,
@@ -392,27 +392,24 @@ class CutoverTestCase(RQQueueTestMixin, TestCase):
                 data={'site': 'east'},
                 commit=False,
             )
-
-        for attempt in ('first', 'retry'):
-            with self.subTest(attempt=attempt):
-                cutover.enter_cutover(self.migration)
-                self.migration.refresh_from_db()
-                self.assertFalse(self.migration.step_done(cutover.STEP))
-                self.assertEqual(self.migration.journal['schedules'], [])
-                job.refresh_from_db()
-                self.assertEqual(job.status, JobStatusChoices.STATUS_SCHEDULED)
-        # After both passes, because the run keeps a repeated warning only once.
-        self.assertTrue(
-            any(
-                str(job.pk) in warning
-                and 'still shows Pending or Scheduled' in warning
-                and '"Missing queue tasks"' in warning
-                for warning in self.migration.warnings
+            for attempt in ('first', 'retry'):
+                with self.subTest(attempt=attempt):
+                    cutover.enter_cutover(self.migration)
+                    self.migration.refresh_from_db()
+                    self.assertFalse(self.migration.step_done(cutover.STEP))
+                    self.assertEqual(self.migration.journal['schedules'], [])
+                    job.refresh_from_db()
+                    self.assertEqual(job.status, JobStatusChoices.STATUS_SCHEDULED)
+            # After both passes, because the run keeps a repeated warning only once.
+            self.assertTrue(
+                any(
+                    str(job.pk) in warning
+                    and 'still shows Pending or Scheduled' in warning
+                    and '"Missing queue tasks"' in warning
+                    for warning in self.migration.warnings
+                )
             )
-        )
 
-        for callback in publish:
-            callback()
         cutover.enter_cutover(self.migration)
 
         self.migration.refresh_from_db()

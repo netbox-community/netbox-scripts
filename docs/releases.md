@@ -1,5 +1,87 @@
 # Change Log
 
+## v0.4.0 (2026-12-22)
+
+!!! warning "Beta release"
+
+    NetBox Scripts v0.4.0 is a beta for testing and is not recommended for
+    production use. Behavior, defaults and APIs can change before a stable
+    release.
+
+### Breaking Changes
+
+* Migration inventory now reports Projects staged for uploaded modules by earlier plugin versions as `project_key_taken`. If cutover has not begun, follow the [staging instructions](administration/migration.md#staging) before continuing. These Projects can also block staging for subsequent migrations, with no supported recovery yet. ([#274](https://github.com/netbox-community/netbox-scripts/issues/274))
+* Validation now refuses a Script variable named after a Script property, such as `name` or `scheduling_enabled`. Rename the variable and its key in `run()` before validating a new revision. ([#324](https://github.com/netbox-community/netbox-scripts/issues/324))
+* `validate_inputs` is now a reserved name. Rename any Script variable or unrelated helper method with that name before upgrading. ([#355](https://github.com/netbox-community/netbox-scripts/issues/355))
+
+### New Features
+
+#### Script Input Validation ([#355](https://github.com/netbox-community/netbox-scripts/issues/355))
+
+!!! warning "Experimental feature"
+
+    The name or signature of `validate_inputs()` may change in a future release.
+    We may also remove the hook if we encounter unexpected issues.
+
+Scripts can now define `validate_inputs()` to validate related inputs before
+a Job is queued. Raising `ValidationError` reports the error on the Run page,
+through the REST API or in `runcustomscript` without creating a Job.
+
+Event Rule runs bypass this hook. Scheduled and recurring runs are validated
+only at submission. Keep checks required during execution in `run()`.
+
+See [Validating inputs](user-guide/authoring.md#validating-inputs).
+
+### Enhancements
+
+* [#307](https://github.com/netbox-community/netbox-scripts/issues/307) - Default the Project's Revision Files tab to the active revision, without rows for Script Files that revision does not hold
+* [#309](https://github.com/netbox-community/netbox-scripts/issues/309) - Allow users to browse files from other revisions using a revision selector
+* [#329](https://github.com/netbox-community/netbox-scripts/issues/329) - Add support for NetBox v4.8, tested against v4.8.0-beta1
+
+### Bug Fixes
+
+* [#205](https://github.com/netbox-community/netbox-scripts/issues/205) - Order Scripts by `script_order` in the Scripts list and REST API, then by name, with retired Scripts last in each module
+* [#213](https://github.com/netbox-community/netbox-scripts/issues/213) - Prevent concurrent requests from claiming overlapping directories on one Data Source
+* [#222](https://github.com/netbox-community/netbox-scripts/issues/222) - End a Script schedule whose owner was deleted, with the reason on the Job, instead of leaving the Job Running
+* [#249](https://github.com/netbox-community/netbox-scripts/issues/249) - Add pagination controls to the Script log on the result page
+* [#258](https://github.com/netbox-community/netbox-scripts/issues/258) - Record fixed validation failure reasons on revisions and in the validation Job log, and log the original error on the server
+* [#274](https://github.com/netbox-community/netbox-scripts/issues/274) - Stop migration staging from reusing an unrelated Script Project for an uploaded module
+* [#275](https://github.com/netbox-community/netbox-scripts/issues/275) - Prevent migration staging from activating revisions with pending activation requests
+* [#296](https://github.com/netbox-community/netbox-scripts/issues/296) - Stop Script discovery from calling a module's `__getattr__()` when `script_order` is absent
+* [#297](https://github.com/netbox-community/netbox-scripts/issues/297) - Mark a revision invalid when a relative import climbs above the Project root, instead of leaving it without a verdict
+* [#301](https://github.com/netbox-community/netbox-scripts/issues/301) - Keep a revision retryable when RQ's `HerokuWorker` shuts down during its validation
+* [#306](https://github.com/netbox-community/netbox-scripts/issues/306) - Fix stored files incorrectly reported as missing in Script File selection and the REST API for uploaded Projects
+* [#310](https://github.com/netbox-community/netbox-scripts/issues/310) - Use only the Script Projects recorded at cutover in later migration passes, so a Project recreated under a mapped key is reported, not activated
+* [#311](https://github.com/netbox-community/netbox-scripts/issues/311) - Report a Script Project holding a Data Source module's proposed key but not its directory as blocking in migration inventory, and refuse it at cutover
+* [#314](https://github.com/netbox-community/netbox-scripts/issues/314) - Record the Job source and system classification of synchronous Script runs on NetBox v4.8
+* [#322](https://github.com/netbox-community/netbox-scripts/issues/322) - Mark a revision invalid when Project code raises a `ModuleNotFoundError` with a non-string name, instead of leaving it without a verdict
+* [#323](https://github.com/netbox-community/netbox-scripts/issues/323) - Show fixed messages for activation, deactivation and Script repair failures, and log the original error on the server
+* [#324](https://github.com/netbox-community/netbox-scripts/issues/324) - Reject Script variables that shadow Script properties during revision validation
+* [#341](https://github.com/netbox-community/netbox-scripts/issues/341) - Show the Script Project the cutover recorded on the Migration page, not one created later under its key or in its directory
+* [#342](https://github.com/netbox-community/netbox-scripts/issues/342) - Record the Script Projects the cutover checked, so a Project recreated under a mapped key after that check is not activated
+* [#343](https://github.com/netbox-community/netbox-scripts/issues/343) - Allow migration to complete after a migrated Script Project is deleted, keeping the built-in Scripts' Job history and warning about skipped schedules
+* [#351](https://github.com/netbox-community/netbox-scripts/issues/351) - Remove ineffective Quick search controls from the Revisions and Files tabs
+* [#357](https://github.com/netbox-community/netbox-scripts/issues/357) - Report a fixed message instead of a server error or traceback when a Script's constructor, run form or input validation raises an unexpected exception
+
+### Other Changes
+
+* [#219](https://github.com/netbox-community/netbox-scripts/issues/219) - Add CI test coverage for PostgreSQL 15
+
+### Upgrading from v0.3.0
+
+Upgrading from v0.3.0 is supported. Follow the normal
+[upgrade procedure](https://github.com/netbox-community/netbox-scripts/blob/main/COMPATIBILITY.md#upgrading).
+
+### Known Issues
+
+* Known bugs are listed as [open bug reports](https://github.com/netbox-community/netbox-scripts/issues?q=is%3Aissue+is%3Aopen+label%3A%22type%3A+bug%22) on GitHub.
+* With NetBox Branching earlier than v1.2.3, a Script run requested over REST logs "Running without the request processor ActiveBranchContextManager, it could not start". Upgrade NetBox Branching to v1.2.3 or later.
+
+Compared with NetBox's built-in Custom Scripts, some functions are not available
+yet. See [Limitations](features.md#limitations).
+
+---
+
 ## v0.3.0 (2026-12-08)
 
 !!! warning "Beta release"
